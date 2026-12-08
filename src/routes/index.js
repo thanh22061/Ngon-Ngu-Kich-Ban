@@ -14,5 +14,6 @@ router.use('/notifications', require('./notification.routes'));
 router.use('/owner', require('./owner.routes'));
 router.use('/admin', require('./admin.routes'));
 router.use('/upload', require('./upload.routes'));
+router.use('/matches', require('./match.routes'));
 
 module.exports = router;

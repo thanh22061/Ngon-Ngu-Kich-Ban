@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const bcrypt = require('bcryptjs');
+const passwordVault = require('../utils/passwordVault');
 
 const SQLCMD_PATHS = [
   'C:\\Program Files\\Microsoft SQL Server\\Client SDK\\ODBC\\180\\Tools\\Binn\\SQLCMD.EXE',
@@ -191,7 +192,21 @@ class SqlServerBridge {
   }
 
   async $connect() {
-    this.syncFromSqlServer();
+    this.syncFromSqlServer(true);
+    // Tự động nạp đủ 100 cụm sân (5 môn x 20 sân) nếu DB cũ trong SQL Server mới chỉ có < 100 sân
+    if (!this.tables.venues || this.tables.venues.length < 100) {
+      const sqlFile = path.join(__dirname, '../../prisma/sportzone_sqlserver.sql');
+      if (fs.existsSync(sqlFile)) {
+        try {
+          execFileSync(SQLCMD_BIN, ['-S', SQL_SERVER, '-E', '-C', '-f', '65001', '-i', sqlFile], {
+            stdio: 'ignore',
+          });
+          this.syncFromSqlServer(true);
+        } catch (err) {
+          console.warn('⚠️ Không thể tự động seed 100 sân vào SQL Server:', err.message);
+        }
+      }
+    }
     this.isConnected = true;
     return true;
   }
@@ -235,14 +250,23 @@ class SqlServerBridge {
     }
     this.lastSyncTime = Date.now();
 
-    // Đảm bảo mật khẩu tài khoản mẫu tương thích bcrypt
-    const sampleUser = (this.tables.users || [])[0];
-    if (sampleUser && sampleUser.password && sampleUser.password.includes('mK8o6zW2m')) {
-      const realHash = bcrypt.hashSync('password123', 10);
-      runTSQL(`UPDATE dbo.users SET password = '${realHash}';`);
-      this.tables.users.forEach((u) => {
-        u.password = realHash;
-      });
+    // Đồng bộ định dạng mật khẩu trong dbo.users theo chế độ hiện tại (PLAIN hoặc BCRYPT)
+    const targetMode = passwordVault.getMode();
+    const updates = [];
+    for (const u of this.tables.users || []) {
+      const plain = passwordVault.resolvePlainPassword(u);
+      const isCurrentlyHashed = typeof u.password === 'string' && u.password.startsWith('$2');
+      if (targetMode === 'PLAIN' && isCurrentlyHashed) {
+        u.password = plain;
+        updates.push(`UPDATE dbo.users SET password = ${sqlLiteral(plain)} WHERE id = ${Number(u.id)};`);
+      } else if (targetMode === 'BCRYPT' && !isCurrentlyHashed) {
+        const hashed = bcrypt.hashSync(plain, 10);
+        u.password = hashed;
+        updates.push(`UPDATE dbo.users SET password = ${sqlLiteral(hashed)} WHERE id = ${Number(u.id)};`);
+      }
+    }
+    if (updates.length > 0) {
+      runTSQL(updates.join('\n'));
     }
   }
 

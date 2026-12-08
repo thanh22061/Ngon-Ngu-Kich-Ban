@@ -4,6 +4,7 @@ const {
   getDashboardStats,
   listUsers,
   updateUserStatus,
+  togglePasswordMode,
   listAllVenues,
   updateVenueStatus,
   listAllBookings,
@@ -15,6 +16,7 @@ router.use(authenticate, authorize('ADMIN'));
 
 router.get('/stats', getDashboardStats);
 router.get('/users', listUsers);
+router.post('/users/password-mode', togglePasswordMode);
 router.patch('/users/:id/status', updateUserStatus);
 router.get('/venues', listAllVenues);
 router.patch('/venues/:id/status', updateVenueStatus);

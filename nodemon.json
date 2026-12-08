@@ -1,0 +1,9 @@
+{
+  "ignore": [
+    "src/data/*",
+    "src/data/*.json",
+    "public/*",
+    "*.sql"
+  ]
+}
+

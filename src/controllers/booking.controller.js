@@ -60,16 +60,20 @@ async function create(req, res, next) {
       );
     }
 
-    // Tính giá theo từng giờ trong khoảng [startTime, endTime]
-    const priceRule = court.priceRules.find(
-      (r) => startTime >= r.startTime && startTime < r.endTime
-    );
-    const unitPrice = priceRule
-      ? Number(priceRule.price)
-      : court.priceRules.length > 0
-      ? Number(court.priceRules[0].price)
-      : 150000;
-    const rawTotal = unitPrice * duration;
+    // Tính giá chính xác theo từng khung giờ 1 tiếng trong khoảng [startTime, endTime]
+    let rawTotal = 0;
+    for (let h = h1; h < h2; h++) {
+      const slotStart = `${String(h).padStart(2, '0')}:00`;
+      const priceRule = court.priceRules.find(
+        (r) => slotStart >= r.startTime && slotStart < r.endTime
+      );
+      const slotPrice = priceRule
+        ? Number(priceRule.price)
+        : court.priceRules.length > 0
+        ? Number(court.priceRules[0].price)
+        : 150000;
+      rawTotal += slotPrice;
+    }
 
     // Kiểm tra và áp dụng mã giảm giá nếu có
     let appliedCoupon = null;
@@ -155,9 +159,9 @@ async function create(req, res, next) {
         data: {
           bookingId: newBooking.id,
           amount: finalAmount,
-          paymentMethod: ['VNPAY', 'CASH', 'BANK_TRANSFER'].includes(paymentMethod)
+          paymentMethod: ['VIETQR', 'VNPAY', 'CASH', 'BANK_TRANSFER', 'MOMO'].includes(paymentMethod)
             ? paymentMethod
-            : 'VNPAY',
+            : 'VIETQR',
           status: 'UNPAID',
         },
       });

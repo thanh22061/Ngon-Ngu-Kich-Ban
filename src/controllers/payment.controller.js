@@ -2,7 +2,7 @@ const crypto = require('crypto');
 const prisma = require('../config/db');
 const ApiError = require('../utils/apiError');
 const ApiResponse = require('../utils/apiResponse');
-const { CLIENT_URL, BASE_URL } = require('../config/environment');
+const { BASE_URL } = require('../config/environment');
 
 const VNP_HASH_SECRET = process.env.VNP_HASH_SECRET || 'SPORTZONEVNPAYSANDBOXSECRET2026';
 const VNP_TMN_CODE = process.env.VNP_TMN_CODE || 'SPORTZ01';

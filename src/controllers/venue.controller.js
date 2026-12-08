@@ -22,7 +22,7 @@ function slugify(str) {
  */
 async function list(req, res, next) {
   try {
-    const { search, sport, sportId, district, city, page = 1, limit = 50 } = req.query;
+    const { search, sport, sportId, district, city, page = 1, limit = 200 } = req.query;
     const skip = (parseInt(page) - 1) * parseInt(limit);
 
     const where = {

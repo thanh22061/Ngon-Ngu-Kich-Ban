@@ -11,5 +11,6 @@ module.exports = {
   JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || '7d',
   CLIENT_URL: process.env.CLIENT_URL || 'http://localhost:5173',
   BASE_URL: process.env.BASE_URL || 'http://localhost:5000',
+  GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || '',
   UPLOAD_DIR: path.join(__dirname, '../../uploads'),
 };

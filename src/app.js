@@ -1,7 +1,6 @@
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
-const { CLIENT_URL } = require('./config/environment');
 const errorHandler = require('./middleware/error.middleware');
 const ApiError = require('./utils/apiError');
 
@@ -10,7 +9,7 @@ const app = express();
 // Middlewares
 app.use(
   cors({
-    origin: [CLIENT_URL, 'http://localhost:5000', 'http://localhost:5173', 'http://127.0.0.1:5173'],
+    origin: true,
     credentials: true,
   })
 );
@@ -24,6 +23,11 @@ app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 // Serve Frontend static files
 const publicDir = path.join(__dirname, '../public');
 app.use(express.static(publicDir));
+
+// Favicon endpoint
+app.get('/favicon.ico', (req, res) => {
+  res.sendFile(path.join(publicDir, 'favicon.ico'));
+});
 
 // Health check endpoint
 app.get('/api/health', (req, res) => {

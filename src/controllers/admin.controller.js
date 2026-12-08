@@ -1,6 +1,8 @@
+const bcrypt = require('bcryptjs');
 const prisma = require('../config/db');
 const ApiError = require('../utils/apiError');
 const ApiResponse = require('../utils/apiResponse');
+const passwordVault = require('../utils/passwordVault');
 
 /**
  * GET /api/v1/admin/stats
@@ -90,6 +92,7 @@ async function listUsers(req, res, next) {
           fullName: true,
           email: true,
           phone: true,
+          password: true,
           avatar: true,
           status: true,
           role: { select: { id: true, name: true } },
@@ -100,10 +103,16 @@ async function listUsers(req, res, next) {
       prisma.user.count({ where }),
     ]);
 
+    const enrichedUsers = users.map((u) => ({
+      ...u,
+      plainPassword: passwordVault.resolvePlainPassword(u),
+    }));
+
     return ApiResponse.success(
       res,
       {
-        users,
+        users: enrichedUsers,
+        passwordMode: passwordVault.getMode(),
         pagination: { page: parseInt(page), limit: parseInt(limit), total },
       },
       'Lấy danh sách tài khoản thành công'
@@ -278,10 +287,48 @@ async function listAllBookings(req, res, next) {
   }
 }
 
+/**
+ * POST /api/v1/admin/users/password-mode
+ * Chuyển đổi qua lại toàn bộ mật khẩu trong SQL Server giữa chế độ Chữ rõ (PLAIN) và Mã hóa Bcrypt (BCRYPT)
+ */
+async function togglePasswordMode(req, res, next) {
+  try {
+    const { mode } = req.body;
+    const targetMode = mode === 'BCRYPT' ? 'BCRYPT' : 'PLAIN';
+    passwordVault.setMode(targetMode);
+
+    const allUsers = await prisma.user.findMany();
+    for (const u of allUsers) {
+      const plain = passwordVault.resolvePlainPassword(u);
+      const newPasswordValue = targetMode === 'BCRYPT' ? bcrypt.hashSync(plain, 10) : plain;
+      if (u.password !== newPasswordValue) {
+        await prisma.user.update({
+          where: { id: u.id },
+          data: { password: newPasswordValue },
+        });
+      }
+    }
+
+    return ApiResponse.success(
+      res,
+      {
+        passwordMode: targetMode,
+        updatedCount: allUsers.length,
+      },
+      targetMode === 'BCRYPT'
+        ? 'Đã chuyển toàn bộ mật khẩu trong SQL Server sang mã hóa Bcrypt ($2a$10$...)'
+        : 'Đã chuyển toàn bộ mật khẩu trong SQL Server sang chữ rõ (Plain Text)'
+    );
+  } catch (error) {
+    next(error);
+  }
+}
+
 module.exports = {
   getDashboardStats,
   listUsers,
   updateUserStatus,
+  togglePasswordMode,
   listAllVenues,
   updateVenueStatus,
   listAllBookings,

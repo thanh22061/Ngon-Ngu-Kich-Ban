@@ -11,6 +11,12 @@ npm-debug.log*
 .DS_Store
 Thumbs.db
 
+# Local AI agent skills (không thuộc source code)
+.agents/
+
+# Dữ liệu nhạy cảm (mật khẩu người dùng thật)
+src/data/password_vault.json
+
 # Uploads (giữ cấu trúc thư mục)
 uploads/*
 !uploads/.gitkeep

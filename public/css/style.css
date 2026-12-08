@@ -1,22 +1,54 @@
-/* Custom Styles for SportZone Platform */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+/* Custom Styles for SportZone (Sân Nhà) — Designed with UI/UX Pro Max & Impeccable Standards */
 
 :root {
-  --primary: #059669;
-  --primary-hover: #047857;
-  --secondary: #0f172a;
+  /* SportZone Court Palette */
+  --sz-forest: #0f3d26;
+  --sz-forest-dark: #0b291a;
+  --sz-forest-surface: #11432a;
+  --sz-emerald: #15803d;
+  --sz-emerald-light: #22c55e;
+  --sz-emerald-tint: #f0fdf4;
+  --sz-volt: #d4f72c;
+  --sz-coral: #ea580c;
+  --sz-coral-tint: #fff7ed;
+  
+  /* Canvas & Surface Tokens */
+  --sz-canvas: #f8fafc;
+  --sz-card: #ffffff;
+  --sz-border: #e2e8f0;
+  --sz-border-subtle: #f1f5f9;
+  --sz-text-main: #0f172a;
+  --sz-text-muted: #64748b;
+  --sz-text-faint: #94a3b8;
+  
+  /* Elevation & Shadows */
+  --sz-shadow-card: 0 1px 3px 0 rgba(15, 23, 42, 0.04), 0 1px 2px -1px rgba(15, 23, 42, 0.04);
+  --sz-shadow-hover: 0 12px 28px -6px rgba(15, 61, 38, 0.12), 0 4px 10px -2px rgba(15, 61, 38, 0.05);
+  --sz-shadow-modal: 0 25px 50px -12px rgba(15, 23, 42, 0.25);
+}
+
+/* Impeccable Craft: Browser Surfaces */
+::selection {
+  background: var(--sz-emerald);
+  color: #ffffff;
 }
 
 body {
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-  background-color: #f8fafc;
-  color: #0f172a;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background-color: var(--sz-canvas);
+  color: var(--sz-text-main);
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Custom Scrollbar */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
 }
 
 ::-webkit-scrollbar-track {
@@ -25,53 +57,158 @@ body {
 
 ::-webkit-scrollbar-thumb {
   background: #cbd5e1;
-  border-radius: 4px;
+  border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
   background: #94a3b8;
 }
 
-/* Hero Banner Gradient */
-.hero-pattern {
-  background: linear-gradient(135deg, #0f172a 0%, #064e3b 60%, #059669 100%);
+/* Bento Box Grid Tokens & Layouts (UI/UX Pro Max Style 39) */
+.bento-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 1.25rem;
 }
 
-/* Slot Matrix Styles */
-.slot-btn {
-  transition: all 0.15s ease-in-out;
+.bento-card {
+  background: var(--sz-card);
+  border-radius: 1.5rem;
+  border: 1px solid var(--sz-border);
+  box-shadow: var(--sz-shadow-card);
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  position: relative;
+}
+
+.bento-card-interactive {
+  background: var(--sz-card);
+  border-radius: 1.5rem;
+  border: 1px solid var(--sz-border);
+  box-shadow: var(--sz-shadow-card);
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease;
+}
+
+.bento-card-interactive:hover {
+  transform: translateY(-2px);
+  border-color: #86efac;
+  box-shadow: var(--sz-shadow-hover);
+}
+
+/* Tactile Button Tokens (Impeccable Micro-interactions) */
+.tactile-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  font-weight: 700;
+  transition: all 0.15s cubic-bezier(0.16, 1, 0.3, 1);
   user-select: none;
+  cursor: pointer;
+}
+
+.tactile-btn:active {
+  transform: scale(0.97);
+}
+
+.tactile-btn:focus-visible {
+  outline: 2px solid var(--sz-emerald);
+  outline-offset: 2px;
+}
+
+.tactile-btn-primary {
+  background: var(--sz-emerald);
+  color: #ffffff;
+  box-shadow: 0 4px 12px -2px rgba(21, 128, 61, 0.35);
+}
+
+.tactile-btn-primary:hover {
+  background: #166534;
+  box-shadow: 0 6px 16px -2px rgba(21, 128, 61, 0.45);
+}
+
+.tactile-btn-secondary {
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #e2e8f0;
+}
+
+.tactile-btn-secondary:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.tactile-btn-accent {
+  background: var(--sz-volt);
+  color: var(--sz-forest-dark);
+  font-weight: 800;
+  box-shadow: 0 4px 12px -2px rgba(212, 247, 44, 0.4);
+}
+
+.tactile-btn-accent:hover {
+  background: #c5ea1e;
+}
+
+/* Hero Section Gradient */
+.sannha-hero-bg {
+  background: linear-gradient(135deg, #0b291a 0%, #0f3d26 45%, #15803d 100%);
+}
+
+/* Slot Matrix Modern Styles */
+.slot-btn {
+  transition: all 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+  position: relative;
+}
+
+.slot-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.slot-btn.available {
+  background: #ffffff;
+  border-color: #e2e8f0;
+  color: #1e293b;
 }
 
 .slot-btn.available:hover {
-  border-color: #059669;
-  background-color: #ecfdf5;
+  border-color: #15803d;
+  background-color: #f0fdf4;
   transform: translateY(-1px);
+  box-shadow: 0 4px 8px -1px rgba(21, 128, 61, 0.12);
 }
 
 .slot-btn.selected {
-  background-color: #059669 !important;
+  background-color: #15803d !important;
   color: #ffffff !important;
-  border-color: #047857 !important;
-  box-shadow: 0 4px 10px -2px rgba(5, 150, 105, 0.4);
+  border-color: #0f3d26 !important;
+  box-shadow: 0 6px 14px -2px rgba(21, 128, 61, 0.4);
+  transform: translateY(-1px);
 }
 
 .slot-btn.booked {
-  background-color: #f1f5f9;
+  background-color: #f8fafc;
   color: #94a3b8;
-  border-color: #e2e8f0;
+  border-color: #f1f5f9;
   cursor: not-allowed;
+  opacity: 0.65;
   text-decoration: line-through;
 }
 
-/* Card hover animation */
+/* Venue Card Component (Enhanced Bento Card) */
 .venue-card {
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  background: #ffffff;
+  border-radius: 1.5rem;
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  box-shadow: var(--sz-shadow-card);
+  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.22s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease;
+  overflow: hidden;
 }
 
 .venue-card:hover {
-  transform: translateY(-4px);
-  box-shadow: 0 12px 24px -6px rgba(15, 23, 42, 0.12);
+  transform: translateY(-3px);
+  box-shadow: var(--sz-shadow-hover);
+  border-color: #86efac;
 }
 
 /* Toast Notification Animation */
@@ -87,32 +224,32 @@ body {
 }
 
 .toast-enter {
-  animation: slideInRight 0.25s ease-out forwards;
+  animation: slideInRight 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-/* Custom Leaflet Map Markers & Popups */
+/* Leaflet Map Markers */
 .sz-map-marker {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
-  background: #0f172a;
+  gap: 5px;
+  padding: 5px 12px;
+  background: #15803d;
   color: #ffffff;
-  font-weight: 700;
+  font-weight: 800;
   font-size: 11px;
   border-radius: 9999px;
-  border: 2px solid #10b981;
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.35);
+  border: 2px solid #ffffff;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.25);
   white-space: nowrap;
   transform: translate(-50%, -100%);
-  transition: transform 0.15s ease, background-color 0.15s ease;
+  transition: transform 0.15s ease, background 0.15s ease;
 }
 
 .sz-map-marker:hover,
 .sz-map-marker.active {
-  background: #059669;
-  border-color: #ffffff;
+  background: #0f3d26;
   transform: translate(-50%, -108%) scale(1.08);
+  box-shadow: 0 8px 20px rgba(15, 61, 38, 0.35);
   z-index: 999 !important;
 }
 
@@ -125,7 +262,5 @@ body {
 
 .leaflet-popup-content {
   margin: 0 !important;
-  width: 270px !important;
+  width: 265px !important;
 }
-
-
