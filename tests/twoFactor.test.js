@@ -1,0 +1,56 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const jwt = require('jsonwebtoken');
+
+const twoFactor = require('../src/utils/twoFactor');
+const mailer = require('../src/utils/mailer');
+const { JWT_SECRET } = require('../src/config/environment');
+
+test('generateOtpCode returns 6 numeric digits and hashOtp/verifyOtpHash work', () => {
+  const code = twoFactor.generateOtpCode();
+  assert.match(code, /^\d{6}$/);
+  const hash = twoFactor.hashOtp(code);
+  assert.equal(twoFactor.verifyOtpHash(code, hash), true);
+  assert.equal(twoFactor.verifyOtpHash('000000', twoFactor.hashOtp('111111')), false);
+});
+
+test('maskEmail hides middle characters while preserving domain', () => {
+  assert.equal(twoFactor.maskEmail('son.nguyen@gmail.com'), 'so***@gmail.com');
+  assert.equal(twoFactor.maskEmail('ab@gmail.com'), 'a***@gmail.com');
+});
+
+test('signPendingToken & verifyPendingToken reject normal session tokens', () => {
+  const pending = twoFactor.signPendingToken(42);
+  const decoded = twoFactor.verifyPendingToken(pending);
+  assert.equal(decoded.pendingUserId, 42);
+
+  const normalSessionToken = jwt.sign({ userId: 42 }, JWT_SECRET, { expiresIn: '1h' });
+  assert.throws(() => twoFactor.verifyPendingToken(normalSessionToken), /không hợp lệ/i);
+});
+
+test('getResendWaitSeconds enforces 60s cooldown', () => {
+  const now = Date.now();
+  assert.equal(twoFactor.getResendWaitSeconds(null, now), 0);
+  assert.equal(twoFactor.getResendWaitSeconds(new Date(now - 20_000), now), 40);
+  assert.equal(twoFactor.getResendWaitSeconds(new Date(now - 61_000), now), 0);
+});
+
+test('sendOtpEmail falls back to DEV_PREVIEW when SMTP is not configured in non-production', async () => {
+  const result = await mailer.sendOtpEmail(
+    { to: 'user@example.com', fullName: 'User', otp: '123456', purpose: 'LOGIN' },
+    { smtpConfig: { host: '', user: '', pass: '' }, nodeEnv: 'development' }
+  );
+  assert.equal(result.deliveryMode, 'DEV_PREVIEW');
+  assert.equal(result.devOtp, '123456');
+});
+
+test('sendOtpEmail omits devOtp in production when SMTP is missing', async () => {
+  await assert.rejects(
+    () =>
+      mailer.sendOtpEmail(
+        { to: 'user@example.com', fullName: 'User', otp: '123456', purpose: 'LOGIN' },
+        { smtpConfig: { host: '', user: '', pass: '' }, nodeEnv: 'production' }
+      ),
+    /SMTP/i
+  );
+});
