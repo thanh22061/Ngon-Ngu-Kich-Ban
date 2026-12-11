@@ -7,6 +7,7 @@ const ApiResponse = require('../utils/apiResponse');
 const passwordVault = require('../utils/passwordVault');
 const twoFactor = require('../utils/twoFactor');
 const mailer = require('../utils/mailer');
+const googleAuth = require('../utils/googleAuth');
 
 function signToken(userId) {
   return jwt.sign({ userId }, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
@@ -396,16 +397,15 @@ async function googleLogin(req, res, next) {
   try {
     let { credential, accessToken, email, fullName, avatar } = req.body;
 
-    // 1. Nếu gửi Google ID Token (JWT từ Google Identity Services), giải mã payload
-    if (credential && typeof credential === 'string' && credential.split('.').length === 3) {
+    // 1. Nếu gửi Google ID Token (JWT từ Google Identity Services), xác thực với Google
+    if (credential && typeof credential === 'string') {
       try {
-        const payloadBase64 = credential.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-        const payload = JSON.parse(Buffer.from(payloadBase64, 'base64').toString('utf8'));
-        email = payload.email || email;
-        fullName = payload.name || fullName;
-        avatar = payload.picture || avatar;
-      } catch (_) {
-        return next(ApiError.badRequest('Google ID Token không hợp lệ'));
+        const profile = await googleAuth.verifyGoogleIdToken(credential);
+        email = profile.email || email;
+        fullName = profile.fullName || fullName;
+        avatar = profile.avatar || avatar;
+      } catch (error) {
+        return next(error);
       }
     }
 
