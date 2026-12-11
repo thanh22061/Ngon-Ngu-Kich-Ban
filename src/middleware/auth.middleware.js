@@ -18,6 +18,10 @@ async function authenticate(req, res, next) {
       throw ApiError.unauthorized('Token không hợp lệ hoặc đã hết hạn');
     }
 
+    if (!decoded.userId || decoded.purpose === '2fa_pending') {
+      throw ApiError.unauthorized('Token không hợp lệ cho phiên đăng nhập');
+    }
+
     const user = await prisma.user.findUnique({
       where: { id: decoded.userId },
       include: { role: true },

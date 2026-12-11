@@ -5,9 +5,113 @@ const prisma = require('../config/db');
 const ApiError = require('../utils/apiError');
 const ApiResponse = require('../utils/apiResponse');
 const passwordVault = require('../utils/passwordVault');
+const twoFactor = require('../utils/twoFactor');
+const mailer = require('../utils/mailer');
 
 function signToken(userId) {
   return jwt.sign({ userId }, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
+}
+
+function sanitizeUser(user, extra = {}) {
+  return {
+    id: user.id,
+    fullName: user.fullName,
+    email: user.email,
+    phone: user.phone,
+    role: user.role ? user.role.name : 'CUSTOMER',
+    avatar: user.avatar,
+    twoFactorEnabled: Boolean(user.twoFactorEnabled),
+    ...extra,
+  };
+}
+
+async function isPasswordValid(user, plainPassword) {
+  if (!user || !plainPassword) return false;
+  if (user.password === plainPassword) return true;
+  if (typeof user.password === 'string' && user.password.startsWith('$2')) {
+    return bcrypt.compare(plainPassword, user.password);
+  }
+  return false;
+}
+
+async function clearOtpState(userId) {
+  await prisma.user.update({
+    where: { id: userId },
+    data: {
+      twoFactorOtpHash: null,
+      twoFactorOtpExpires: null,
+      twoFactorOtpAttempts: 0,
+      twoFactorOtpSentAt: null,
+    },
+  });
+}
+
+async function issueAndSendOtp(user, purpose, { enforceCooldown = false } = {}) {
+  if (enforceCooldown) {
+    const waitSeconds = twoFactor.getResendWaitSeconds(user.twoFactorOtpSentAt);
+    if (waitSeconds > 0) {
+      throw new ApiError(429, `Vui lòng đợi ${waitSeconds} giây trước khi yêu cầu mã OTP mới`);
+    }
+  }
+
+  const otp = twoFactor.generateOtpCode();
+  const now = new Date();
+  const expires = new Date(now.getTime() + twoFactor.OTP_TTL_MS);
+
+  const mailRes = await mailer.sendOtpEmail({
+    to: user.email,
+    fullName: user.fullName,
+    otp,
+    purpose,
+  });
+
+  await prisma.user.update({
+    where: { id: user.id },
+    data: {
+      twoFactorOtpHash: twoFactor.hashOtp(otp),
+      twoFactorOtpExpires: expires,
+      twoFactorOtpAttempts: 0,
+      twoFactorOtpSentAt: now,
+    },
+  });
+
+  return {
+    emailMasked: twoFactor.maskEmail(user.email),
+    deliveryMode: mailRes.deliveryMode,
+    ...(mailRes.devOtp ? { devOtp: mailRes.devOtp } : {}),
+  };
+}
+
+async function verifyStoredOtp(user, otp) {
+  const cleanedOtp = String(otp || '').trim();
+  if (!/^\d{6}$/.test(cleanedOtp)) {
+    throw ApiError.badRequest('Vui lòng nhập mã OTP gồm 6 chữ số');
+  }
+
+  if (!user.twoFactorOtpHash || !user.twoFactorOtpExpires) {
+    throw ApiError.badRequest('Không có mã OTP đang hoạt động, vui lòng yêu cầu mã mới');
+  }
+
+  if (new Date() > new Date(user.twoFactorOtpExpires)) {
+    await clearOtpState(user.id);
+    throw ApiError.badRequest('Mã OTP đã hết hạn, vui lòng yêu cầu mã mới');
+  }
+
+  if (!twoFactor.verifyOtpHash(cleanedOtp, user.twoFactorOtpHash)) {
+    const nextAttempts = Number(user.twoFactorOtpAttempts || 0) + 1;
+    if (nextAttempts >= twoFactor.MAX_OTP_ATTEMPTS) {
+      await clearOtpState(user.id);
+      throw new ApiError(429, 'Bạn đã nhập sai OTP quá 5 lần. Vui lòng yêu cầu mã mới');
+    }
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { twoFactorOtpAttempts: nextAttempts },
+    });
+    const remaining = twoFactor.MAX_OTP_ATTEMPTS - nextAttempts;
+    throw ApiError.badRequest(`Mã OTP không chính xác (còn ${remaining} lần thử)`);
+  }
+
+  await clearOtpState(user.id);
 }
 
 /**
@@ -49,14 +153,7 @@ async function register(req, res, next) {
     const token = signToken(user.id);
 
     return ApiResponse.created(res, {
-      user: {
-        id: user.id,
-        fullName: user.fullName,
-        email: user.email,
-        phone: user.phone,
-        role: user.role.name,
-        avatar: user.avatar,
-      },
+      user: sanitizeUser(user),
       token,
     }, 'Đăng ký tài khoản thành công');
   } catch (error) {
@@ -81,10 +178,7 @@ async function login(req, res, next) {
       return next(ApiError.unauthorized('Email hoặc mật khẩu không chính xác'));
     }
 
-    let isMatch = user.password === password;
-    if (!isMatch && typeof user.password === 'string' && user.password.startsWith('$2')) {
-      isMatch = await bcrypt.compare(password, user.password);
-    }
+    const isMatch = await isPasswordValid(user, password);
     if (!isMatch) {
       return next(ApiError.unauthorized('Email hoặc mật khẩu không chính xác'));
     }
@@ -102,17 +196,25 @@ async function login(req, res, next) {
       return next(ApiError.unauthorized('Tài khoản đã bị khóa hoặc chưa kích hoạt'));
     }
 
+    if (user.twoFactorEnabled) {
+      const challenge = await issueAndSendOtp(user, 'LOGIN', { enforceCooldown: false });
+      const tempToken = twoFactor.signPendingToken(user.id);
+
+      return ApiResponse.success(
+        res,
+        {
+          requiresTwoFactor: true,
+          tempToken,
+          ...challenge,
+        },
+        'Vui lòng nhập mã OTP 6 số đã gửi về email để hoàn tất đăng nhập'
+      );
+    }
+
     const token = signToken(user.id);
 
     return ApiResponse.success(res, {
-      user: {
-        id: user.id,
-        fullName: user.fullName,
-        email: user.email,
-        phone: user.phone,
-        role: user.role.name,
-        avatar: user.avatar,
-      },
+      user: sanitizeUser(user),
       token,
     }, 'Đăng nhập thành công');
   } catch (error) {
@@ -136,16 +238,10 @@ async function me(req, res, next) {
     }
 
     return ApiResponse.success(res, {
-      user: {
-        id: user.id,
-        fullName: user.fullName,
-        email: user.email,
-        phone: user.phone,
-        role: user.role.name,
-        avatar: user.avatar,
+      user: sanitizeUser(user, {
         status: user.status,
         createdAt: user.createdAt,
-      },
+      }),
     }, 'Lấy thông tin người dùng thành công');
   } catch (error) {
     next(error);
@@ -197,14 +293,7 @@ async function updateProfile(req, res, next) {
     });
 
     return ApiResponse.success(res, {
-      user: {
-        id: updatedUser.id,
-        fullName: updatedUser.fullName,
-        email: updatedUser.email,
-        phone: updatedUser.phone,
-        role: updatedUser.role.name,
-        avatar: updatedUser.avatar,
-      },
+      user: sanitizeUser(updatedUser),
     }, 'Cập nhật hồ sơ cá nhân thành công');
   } catch (error) {
     next(error);
@@ -228,10 +317,7 @@ async function changePassword(req, res, next) {
     }
 
     const user = await prisma.user.findUnique({ where: { id: req.user.id } });
-    let isMatch = user.password === currentPassword;
-    if (!isMatch && typeof user.password === 'string' && user.password.startsWith('$2')) {
-      isMatch = await bcrypt.compare(currentPassword, user.password);
-    }
+    const isMatch = await isPasswordValid(user, currentPassword);
     if (!isMatch) {
       return next(ApiError.badRequest('Mật khẩu hiện tại không chính xác'));
     }
@@ -392,14 +478,9 @@ async function googleLogin(req, res, next) {
     return ApiResponse.success(
       res,
       {
-        user: {
-          id: user.id,
-          fullName: user.fullName,
-          email: user.email,
-          phone: user.phone,
-          role: user.role ? user.role.name : 'CUSTOMER',
+        user: sanitizeUser(user, {
           avatar: user.avatar || avatarUrl,
-        },
+        }),
         token,
       },
       'Đăng nhập bằng Google thành công'
@@ -409,4 +490,198 @@ async function googleLogin(req, res, next) {
   }
 }
 
-module.exports = { register, login, googleLogin, getGoogleConfig, saveGoogleConfig, me, updateProfile, changePassword };
+/**
+ * POST /api/v1/auth/2fa/verify-login
+ * Xác minh mã OTP bước 2 khi đăng nhập tài khoản đã bật 2FA
+ */
+async function verifyTwoFactorLogin(req, res, next) {
+  try {
+    const { tempToken, otp } = req.body;
+    const { pendingUserId } = twoFactor.verifyPendingToken(tempToken);
+
+    const user = await prisma.user.findUnique({
+      where: { id: pendingUserId },
+      include: { role: true },
+    });
+
+    if (!user || user.status === 'BANNED' || user.status === 'INACTIVE') {
+      return next(ApiError.unauthorized('Tài khoản không tồn tại hoặc đã bị khóa'));
+    }
+
+    await verifyStoredOtp(user, otp);
+    const token = signToken(user.id);
+
+    return ApiResponse.success(
+      res,
+      {
+        user: sanitizeUser(user),
+        token,
+      },
+      'Xác thực 2 lớp thành công'
+    );
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * POST /api/v1/auth/2fa/resend-login
+ * Gửi lại mã OTP đăng nhập (giới hạn cooldown 60 giây)
+ */
+async function resendTwoFactorLogin(req, res, next) {
+  try {
+    const { tempToken } = req.body;
+    const { pendingUserId } = twoFactor.verifyPendingToken(tempToken);
+
+    const user = await prisma.user.findUnique({
+      where: { id: pendingUserId },
+      include: { role: true },
+    });
+
+    if (!user || user.status === 'BANNED' || user.status === 'INACTIVE') {
+      return next(ApiError.unauthorized('Tài khoản không tồn tại hoặc đã bị khóa'));
+    }
+
+    if (!user.twoFactorEnabled) {
+      return next(ApiError.badRequest('Tài khoản này chưa bật xác thực 2 lớp'));
+    }
+
+    const challenge = await issueAndSendOtp(user, 'LOGIN', { enforceCooldown: true });
+
+    return ApiResponse.success(
+      res,
+      challenge,
+      'Đã gửi lại mã OTP xác thực về email của bạn'
+    );
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * POST /api/v1/auth/2fa/enable/request
+ * Gửi mã OTP xác nhận tới email để chuẩn bị bật 2FA
+ */
+async function requestEnableTwoFactor(req, res, next) {
+  try {
+    const user = await prisma.user.findUnique({
+      where: { id: req.user.id },
+      include: { role: true },
+    });
+
+    if (!user) {
+      return next(ApiError.notFound('Không tìm thấy người dùng'));
+    }
+
+    if (user.twoFactorEnabled) {
+      return next(ApiError.badRequest('Xác thực 2 lớp (2FA) đã được bật trên tài khoản này'));
+    }
+
+    const challenge = await issueAndSendOtp(user, 'ENABLE_2FA', { enforceCooldown: true });
+
+    return ApiResponse.success(
+      res,
+      challenge,
+      'Đã gửi mã OTP xác nhận kích hoạt 2FA tới email của bạn'
+    );
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * POST /api/v1/auth/2fa/enable/confirm
+ * Xác nhận mã OTP để kích hoạt 2FA cho tài khoản hiện tại
+ */
+async function confirmEnableTwoFactor(req, res, next) {
+  try {
+    const { otp } = req.body;
+    const user = await prisma.user.findUnique({
+      where: { id: req.user.id },
+      include: { role: true },
+    });
+
+    if (!user) {
+      return next(ApiError.notFound('Không tìm thấy người dùng'));
+    }
+
+    await verifyStoredOtp(user, otp);
+
+    const updatedUser = await prisma.user.update({
+      where: { id: user.id },
+      data: { twoFactorEnabled: true },
+      include: { role: true },
+    });
+
+    return ApiResponse.success(
+      res,
+      { user: sanitizeUser(updatedUser) },
+      'Đã bật xác thực 2 lớp (2FA) qua Email thành công'
+    );
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * POST /api/v1/auth/2fa/disable
+ * Tắt xác thực 2 lớp (yêu cầu xác nhận mật khẩu hiện tại)
+ */
+async function disableTwoFactor(req, res, next) {
+  try {
+    const { password } = req.body;
+    if (!password) {
+      return next(ApiError.badRequest('Vui lòng nhập mật khẩu hiện tại để tắt 2FA'));
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { id: req.user.id },
+      include: { role: true },
+    });
+
+    if (!user) {
+      return next(ApiError.notFound('Không tìm thấy người dùng'));
+    }
+
+    const isMatch = await isPasswordValid(user, password);
+    if (!isMatch) {
+      return next(ApiError.badRequest('Mật khẩu hiện tại không chính xác'));
+    }
+
+    const updatedUser = await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        twoFactorEnabled: false,
+        twoFactorOtpHash: null,
+        twoFactorOtpExpires: null,
+        twoFactorOtpAttempts: 0,
+        twoFactorOtpSentAt: null,
+      },
+      include: { role: true },
+    });
+
+    return ApiResponse.success(
+      res,
+      { user: sanitizeUser(updatedUser) },
+      'Đã tắt xác thực 2 lớp (2FA)'
+    );
+  } catch (error) {
+    next(error);
+  }
+}
+
+module.exports = {
+  register,
+  login,
+  googleLogin,
+  getGoogleConfig,
+  saveGoogleConfig,
+  me,
+  updateProfile,
+  changePassword,
+  verifyTwoFactorLogin,
+  resendTwoFactorLogin,
+  requestEnableTwoFactor,
+  confirmEnableTwoFactor,
+  disableTwoFactor,
+};
