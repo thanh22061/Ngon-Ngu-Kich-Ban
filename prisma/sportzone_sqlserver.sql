@@ -34,6 +34,11 @@ CREATE TABLE [dbo].[users] (
     [password] VARCHAR(255) NOT NULL,
     [avatar] VARCHAR(255) NULL,
     [status] VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+    [two_factor_enabled] BIT NOT NULL DEFAULT 0,
+    [two_factor_otp_hash] VARCHAR(255) NULL,
+    [two_factor_otp_expires] DATETIME2 NULL,
+    [two_factor_otp_attempts] INT NOT NULL DEFAULT 0,
+    [two_factor_otp_sent_at] DATETIME2 NULL,
     [created_at] DATETIME2 NOT NULL DEFAULT CURRENT_TIMESTAMP,
     [updated_at] DATETIME2 NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT [FK_users_roles] FOREIGN KEY ([role_id]) REFERENCES [dbo].[roles]([id])
