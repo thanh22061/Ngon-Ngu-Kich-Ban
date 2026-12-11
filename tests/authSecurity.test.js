@@ -67,3 +67,84 @@ test('googleLogin rejects an unverified credential payload', async () => {
   assert.equal(error.statusCode, 400);
   assert.equal(createdUser, null);
 });
+
+const jwt = require('jsonwebtoken');
+const { JWT_SECRET } = require('../src/config/environment');
+
+const users = [
+  { id: 1, roleId: 1, fullName: 'Customer', email: 'customer@example.com', phone: '0900000001', password: 'x', status: 'ACTIVE' },
+  { id: 3, roleId: 3, fullName: 'Admin', email: 'admin@example.com', phone: '0900000003', password: 'x', status: 'ACTIVE' },
+];
+
+mockDb.user.findUnique = async ({ where, include }) => {
+  const found = users.find((u) => u.id === where.id) || null;
+  if (!found) return null;
+  const copy = { ...found };
+  if (include && include.role) {
+    copy.role = found.roleId === 3 ? { id: 3, name: 'ADMIN' } : { id: 1, name: 'CUSTOMER' };
+  }
+  return copy;
+};
+
+const app = require('../src/app');
+
+async function httpRequest(baseUrl, path, { method = 'GET', token, body } = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const response = await fetch(`${baseUrl}/api/v1${path}`, {
+    method,
+    headers,
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  return { status: response.status, body: await response.json() };
+}
+
+test('POST /auth/google-config requires an ADMIN session', async () => {
+  const server = app.listen(0);
+  await new Promise((resolve) => server.once('listening', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  try {
+    const anonymous = await httpRequest(baseUrl, '/auth/google-config', {
+      method: 'POST',
+      body: { clientId: 'bad' },
+    });
+    assert.equal(anonymous.status, 401);
+
+    const customerToken = jwt.sign({ userId: 1 }, JWT_SECRET);
+    const asCustomer = await httpRequest(baseUrl, '/auth/google-config', {
+      method: 'POST',
+      token: customerToken,
+      body: { clientId: 'bad' },
+    });
+    assert.equal(asCustomer.status, 403);
+
+    const adminToken = jwt.sign({ userId: 3 }, JWT_SECRET);
+    const asAdminInvalid = await httpRequest(baseUrl, '/auth/google-config', {
+      method: 'POST',
+      token: adminToken,
+      body: { clientId: 'bad' },
+    });
+    assert.equal(asAdminInvalid.status, 400);
+
+    const fs = require('node:fs');
+    const originalWrite = fs.writeFileSync;
+    const originalClientId = process.env.GOOGLE_CLIENT_ID;
+    fs.writeFileSync = () => {};
+    try {
+      const asAdmin = await httpRequest(baseUrl, '/auth/google-config', {
+        method: 'POST',
+        token: adminToken,
+        body: { clientId: '123456.apps.googleusercontent.com' },
+      });
+      assert.equal(asAdmin.status, 200);
+      assert.equal(process.env.GOOGLE_CLIENT_ID, '123456.apps.googleusercontent.com');
+    } finally {
+      fs.writeFileSync = originalWrite;
+      if (originalClientId === undefined) delete process.env.GOOGLE_CLIENT_ID;
+      else process.env.GOOGLE_CLIENT_ID = originalClientId;
+    }
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
