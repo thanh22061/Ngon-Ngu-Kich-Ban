@@ -395,43 +395,21 @@ async function saveGoogleConfig(req, res, next) {
  */
 async function googleLogin(req, res, next) {
   try {
-    let { credential, accessToken, email, fullName, avatar } = req.body;
+    const { credential, accessToken } = req.body;
 
-    // 1. Nếu gửi Google ID Token (JWT từ Google Identity Services), xác thực với Google
-    if (credential && typeof credential === 'string') {
-      try {
-        const profile = await googleAuth.verifyGoogleIdToken(credential);
-        email = profile.email || email;
-        fullName = profile.fullName || fullName;
-        avatar = profile.avatar || avatar;
-      } catch (error) {
-        return next(error);
-      }
+    // Chỉ lấy danh tính từ nguồn đã xác thực (ID token hoặc access token).
+    // Không bao giờ tin email do client tự gửi trong body.
+    let profile;
+    try {
+      profile = await googleAuth.resolveGoogleIdentity({ credential, accessToken });
+    } catch (error) {
+      return next(error);
     }
 
-    // 2. Nếu gửi OAuth2 access_token từ popup Google Account Chooser, xác thực trực tiếp với Google API
-    if (accessToken && (!email || !email.includes('@'))) {
-      try {
-        const gRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-          headers: { Authorization: `Bearer ${accessToken}` },
-        });
-        if (gRes.ok) {
-          const gUser = await gRes.json();
-          email = gUser.email || email;
-          fullName = gUser.name || fullName;
-          avatar = gUser.picture || avatar;
-        }
-      } catch (_) {}
-    }
-
-    if (!email || !email.includes('@')) {
-      return next(ApiError.badRequest('Không lấy được email từ tài khoản Google'));
-    }
-
-    const normalizedEmail = email.trim().toLowerCase();
-    const displayName = (fullName || normalizedEmail.split('@')[0]).trim();
+    const normalizedEmail = profile.email.trim().toLowerCase();
+    const displayName = (profile.fullName || normalizedEmail.split('@')[0]).trim();
     const avatarUrl =
-      avatar ||
+      profile.avatar ||
       `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=0f3d26&color=fff&bold=true`;
 
     let user = await prisma.user.findUnique({

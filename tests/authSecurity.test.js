@@ -77,7 +77,10 @@ const users = [
 ];
 
 mockDb.user.findUnique = async ({ where, include }) => {
-  const found = users.find((u) => u.id === where.id) || null;
+  const found =
+    users.find((u) =>
+      where.id !== undefined ? u.id === where.id : u.email === where.email
+    ) || null;
   if (!found) return null;
   const copy = { ...found };
   if (include && include.role) {
@@ -146,5 +149,96 @@ test('POST /auth/google-config requires an ADMIN session', async () => {
     }
   } finally {
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+async function runGoogleLogin(body) {
+  const res = {
+    statusCode: null,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(payload) {
+      this.body = payload;
+      return this;
+    },
+  };
+
+  let error = null;
+  await googleLogin({ body }, res, (err) => {
+    error = err;
+  });
+  return { res, error };
+}
+
+test('googleLogin rejects a body-only email', async () => {
+  createdUser = null;
+
+  const { error } = await runGoogleLogin({ email: 'victim@example.com' });
+
+  assert.ok(error);
+  assert.equal(error.statusCode, 400);
+  assert.equal(createdUser, null);
+});
+
+test('googleLogin rejects empty or non-string credentials', async () => {
+  createdUser = null;
+
+  for (const credential of ['', {}, 0, null]) {
+    const { error } = await runGoogleLogin({ email: 'victim@example.com', credential });
+    assert.ok(error, `credential ${JSON.stringify(credential)} must be rejected`);
+    assert.equal(error.statusCode, 400);
+  }
+
+  assert.equal(createdUser, null);
+});
+
+test('googleLogin rejects a forged access token', async () => {
+  createdUser = null;
+  const originalFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, async json() { return {}; } });
+
+  try {
+    const { error } = await runGoogleLogin({
+      email: 'victim@example.com',
+      accessToken: 'forged',
+    });
+
+    assert.ok(error);
+    assert.equal(error.statusCode, 401);
+    assert.equal(createdUser, null);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('googleLogin uses the verified access-token email, not the body email', async () => {
+  createdUser = null;
+  const originalFetch = global.fetch;
+  global.fetch = async () => ({
+    ok: true,
+    async json() {
+      return {
+        email: 'verified@gmail.com',
+        email_verified: true,
+        name: 'Verified User',
+        picture: 'https://example.com/v.png',
+      };
+    },
+  });
+
+  try {
+    const { res, error } = await runGoogleLogin({
+      email: 'attacker@example.com',
+      accessToken: 'valid',
+    });
+
+    assert.equal(error, null);
+    assert.equal(res.statusCode, 200);
+    assert.equal(createdUser.email, 'verified@gmail.com');
+  } finally {
+    global.fetch = originalFetch;
   }
 });
