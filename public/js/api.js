@@ -9962,6 +9962,106 @@ function saveFallbackDB(db) {
   localStorage.setItem('sportzone_fallback_db_v100', JSON.stringify(db));
 }
 
+// ===== 2FA (Email OTP) helpers cho chế độ Offline Demo Fallback =====
+const FALLBACK_OTP_TTL_MS = 5 * 60 * 1000;
+const FALLBACK_OTP_MAX_ATTEMPTS = 5;
+const FALLBACK_OTP_RESEND_COOLDOWN_MS = 60 * 1000;
+
+async function fallbackHashOtp(code) {
+  const text = String(code || '').trim();
+  if (typeof crypto !== 'undefined' && crypto.subtle && typeof TextEncoder !== 'undefined') {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return Array.from(new Uint8Array(digest))
+      .map((byte) => byte.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  // Hash dự phòng cho trình duyệt rất cũ không hỗ trợ Web Crypto
+  let h1 = 0x811c9dc5;
+  let h2 = 0x1000193;
+  for (let i = 0; i < text.length; i += 1) {
+    h1 = Math.imul(h1 ^ text.charCodeAt(i), 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ text.charCodeAt(i), 0x85ebca6b) >>> 0;
+  }
+  return `demo-${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
+
+function fallbackMaskEmail(email) {
+  if (!email || typeof email !== 'string' || !email.includes('@')) return '***';
+  const [local, domain] = email.split('@');
+  const visibleLen = local.length <= 2 ? 1 : 2;
+  return `${local.slice(0, visibleLen)}***@${domain}`;
+}
+
+function clearFallbackOtp(user) {
+  user.twoFactorOtpHash = null;
+  user.twoFactorOtpExpires = null;
+  user.twoFactorOtpAttempts = 0;
+  user.twoFactorOtpSentAt = null;
+}
+
+function findFallbackPendingUser(db, tempToken) {
+  const match = /^demo-2fa-(\d+)$/.exec(String(tempToken || ''));
+  if (!match) return null;
+  return db.users.find((u) => Number(u.id) === Number(match[1])) || null;
+}
+
+async function issueFallbackOtp(db, user, { enforceCooldown = false } = {}) {
+  if (enforceCooldown && user.twoFactorOtpSentAt) {
+    const elapsed = Date.now() - new Date(user.twoFactorOtpSentAt).getTime();
+    const waitSeconds = Math.ceil((FALLBACK_OTP_RESEND_COOLDOWN_MS - elapsed) / 1000);
+    if (!Number.isNaN(waitSeconds) && waitSeconds > 0) {
+      throw new Error(`Vui lòng đợi ${waitSeconds} giây trước khi yêu cầu mã OTP mới`);
+    }
+  }
+
+  const otp = String(Math.floor(Math.random() * 1000000)).padStart(6, '0');
+  user.twoFactorOtpHash = await fallbackHashOtp(otp);
+  user.twoFactorOtpExpires = Date.now() + FALLBACK_OTP_TTL_MS;
+  user.twoFactorOtpAttempts = 0;
+  user.twoFactorOtpSentAt = Date.now();
+  saveFallbackDB(db);
+
+  return {
+    emailMasked: fallbackMaskEmail(user.email),
+    deliveryMode: 'DEV_PREVIEW',
+    devOtp: otp,
+  };
+}
+
+async function verifyFallbackOtp(db, user, otp) {
+  const cleanedOtp = String(otp || '').trim();
+  if (!/^\d{6}$/.test(cleanedOtp)) {
+    throw new Error('Vui lòng nhập mã OTP gồm 6 chữ số');
+  }
+
+  if (!user.twoFactorOtpHash || !user.twoFactorOtpExpires) {
+    throw new Error('Không có mã OTP đang hoạt động, vui lòng yêu cầu mã mới');
+  }
+
+  if (Date.now() > Number(user.twoFactorOtpExpires)) {
+    clearFallbackOtp(user);
+    saveFallbackDB(db);
+    throw new Error('Mã OTP đã hết hạn, vui lòng yêu cầu mã mới');
+  }
+
+  const inputHash = await fallbackHashOtp(cleanedOtp);
+  if (inputHash !== user.twoFactorOtpHash) {
+    const nextAttempts = Number(user.twoFactorOtpAttempts || 0) + 1;
+    if (nextAttempts >= FALLBACK_OTP_MAX_ATTEMPTS) {
+      clearFallbackOtp(user);
+      saveFallbackDB(db);
+      throw new Error('Bạn đã nhập sai OTP quá 5 lần. Vui lòng yêu cầu mã mới');
+    }
+    user.twoFactorOtpAttempts = nextAttempts;
+    saveFallbackDB(db);
+    const remaining = FALLBACK_OTP_MAX_ATTEMPTS - nextAttempts;
+    throw new Error(`Mã OTP không chính xác (còn ${remaining} lần thử)`);
+  }
+
+  clearFallbackOtp(user);
+  saveFallbackDB(db);
+}
+
 function hydrateVenue(db, v) {
   const sport = db.sports.find((s) => s.id === v.sportId) || db.sports[0];
   const owner = db.users.find((u) => u.id === v.ownerId) || db.users[1];
@@ -10116,6 +10216,16 @@ const api = {
       );
       if (!user) throw new Error('Email hoặc mật khẩu không chính xác');
       if (user.status !== 'ACTIVE') throw new Error('Tài khoản đã bị khóa hoặc chưa kích hoạt');
+
+      if (user.twoFactorEnabled) {
+        const challenge = await issueFallbackOtp(db, user, { enforceCooldown: false });
+        return {
+          requiresTwoFactor: true,
+          tempToken: `demo-2fa-${user.id}`,
+          ...challenge,
+        };
+      }
+
       const token = `demo-jwt-token-${user.id}`;
       return { user, token };
     }
@@ -10131,6 +10241,7 @@ const api = {
         password: body.password,
         role: body.role || 'CUSTOMER',
         status: 'ACTIVE',
+        twoFactorEnabled: false,
       };
       db.users.push(newUser);
       saveFallbackDB(db);
@@ -10197,6 +10308,7 @@ const api = {
           role: 'CUSTOMER',
           avatar: defaultAvatar,
           status: 'ACTIVE',
+          twoFactorEnabled: false,
         };
         db.users.push(user);
         saveFallbackDB(db);
@@ -10235,6 +10347,71 @@ const api = {
       db.users[idx].plainPassword = body.newPassword;
       saveFallbackDB(db);
       return null;
+    }
+
+    // 1.1. TWO-FACTOR AUTHENTICATION (EMAIL OTP)
+    if (cleanPath === '/auth/2fa/verify-login' && method === 'POST') {
+      const user = findFallbackPendingUser(db, body.tempToken);
+      if (!user) throw new Error('Phiên xác minh 2FA không hợp lệ hoặc đã hết hạn');
+      if (!user.twoFactorEnabled) throw new Error('Tài khoản này chưa bật xác thực 2 lớp');
+
+      await verifyFallbackOtp(db, user, body.otp);
+
+      const updatedUser = { ...user };
+      this.setAuth(`demo-jwt-token-${user.id}`, updatedUser);
+      return { user: updatedUser, token: `demo-jwt-token-${user.id}` };
+    }
+
+    if (cleanPath === '/auth/2fa/resend-login' && method === 'POST') {
+      const user = findFallbackPendingUser(db, body.tempToken);
+      if (!user) throw new Error('Phiên xác minh 2FA không hợp lệ hoặc đã hết hạn');
+      if (!user.twoFactorEnabled) throw new Error('Tài khoản này chưa bật xác thực 2 lớp');
+
+      return issueFallbackOtp(db, user, { enforceCooldown: true });
+    }
+
+    if (cleanPath === '/auth/2fa/enable/request' && method === 'POST') {
+      if (!currentUser) throw new Error('Vui lòng đăng nhập');
+      const idx = db.users.findIndex((u) => Number(u.id) === Number(currentUser.id));
+      if (idx === -1) throw new Error('Không tìm thấy tài khoản');
+      if (db.users[idx].twoFactorEnabled) {
+        throw new Error('Xác thực 2 lớp (2FA) đã được bật trên tài khoản này');
+      }
+
+      return issueFallbackOtp(db, db.users[idx], { enforceCooldown: true });
+    }
+
+    if (cleanPath === '/auth/2fa/enable/confirm' && method === 'POST') {
+      if (!currentUser) throw new Error('Vui lòng đăng nhập');
+      const idx = db.users.findIndex((u) => Number(u.id) === Number(currentUser.id));
+      if (idx === -1) throw new Error('Không tìm thấy tài khoản');
+
+      await verifyFallbackOtp(db, db.users[idx], body.otp);
+      db.users[idx].twoFactorEnabled = true;
+      saveFallbackDB(db);
+
+      const updatedUser = { ...db.users[idx] };
+      this.setAuth(this.getToken(), updatedUser);
+      return { user: updatedUser };
+    }
+
+    if (cleanPath === '/auth/2fa/disable' && method === 'POST') {
+      if (!currentUser) throw new Error('Vui lòng đăng nhập');
+      const idx = db.users.findIndex((u) => Number(u.id) === Number(currentUser.id));
+      if (idx === -1) throw new Error('Không tìm thấy tài khoản');
+
+      const target = db.users[idx];
+      if (target.password !== body.password && target.plainPassword !== body.password) {
+        throw new Error('Mật khẩu hiện tại không chính xác');
+      }
+
+      target.twoFactorEnabled = false;
+      clearFallbackOtp(target);
+      saveFallbackDB(db);
+
+      const updatedUser = { ...target };
+      this.setAuth(this.getToken(), updatedUser);
+      return { user: updatedUser };
     }
 
     // 2. SPORTS & FACILITIES
