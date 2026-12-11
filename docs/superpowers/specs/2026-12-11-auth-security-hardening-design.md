@@ -159,3 +159,21 @@ router.post('/google-config', authenticate, authorize('ADMIN'), saveGoogleConfig
 - `google-auth-library` cần mạng để tải JWKS lần đầu; nếu lỗi mạng → trả 401 và log. Chấp nhận được vì Google login vốn cần mạng.
 - Rate limit in-memory mặc định của `express-rate-limit`: đủ cho demo một instance; ghi chú để nâng cấp store nếu deploy nhiều instance.
 - Test e2e hiện có không bị ảnh hưởng vì limit đặt cao hơn số request test.
+
+## 9. Bổ sung sau final review (2026-12-11)
+
+Final review phát hiện `googleLogin` vẫn tin `email` từ body khi không có
+`credential`, và nhánh `accessToken` bị bỏ qua nếu body có email. Đã siết lại:
+
+- `src/utils/googleAuth.js` thêm `verifyGoogleAccessToken(accessToken, deps)`
+  (gọi `oauth2/v3/userinfo`, yêu cầu `response.ok` và `email_verified === true`)
+  và `resolveGoogleIdentity({ credential, accessToken }, deps)` — chỉ trả danh tính
+  đã xác thực, không nhận `email` từ body.
+- `googleLogin` chỉ dùng `profile.email` do Google trả về; thiếu cả credential lẫn
+  accessToken → 400; token sai → 401; không tạo user từ email tự khai.
+- Thêm `src/config/trustProxy.js` + env `TRUST_PROXY` (mặc định `false`) để cấu hình
+  số hop proxy cho rate limit, tránh vừa khóa toàn bộ user vừa bị spoof
+  `X-Forwarded-For`.
+- `express-rate-limit` dùng option `limit` thay cho `max` (đã deprecated).
+- Bổ sung test: `{ email }` đơn thuần, credential rỗng/không phải chuỗi, accessToken
+  giả, accessToken hợp lệ ghi đè body email, và `parseTrustProxy`.

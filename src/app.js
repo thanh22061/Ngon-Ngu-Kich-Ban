@@ -3,8 +3,12 @@ const cors = require('cors');
 const path = require('path');
 const errorHandler = require('./middleware/error.middleware');
 const ApiError = require('./utils/apiError');
+const { parseTrustProxy } = require('./config/trustProxy');
 
 const app = express();
+
+// Chỉ tin X-Forwarded-For khi được cấu hình rõ ràng (mặc định: chạy trực tiếp)
+app.set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY));
 
 // Middlewares
 app.use(

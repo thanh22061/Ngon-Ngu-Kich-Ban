@@ -7,7 +7,7 @@ const { rateLimit } = require('express-rate-limit');
 function createLimiter({ windowMs, max, message }) {
   return rateLimit({
     windowMs,
-    max,
+    limit: max,
     standardHeaders: true,
     legacyHeaders: false,
     message: { success: false, statusCode: 429, message },
