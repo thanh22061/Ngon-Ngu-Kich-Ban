@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const {
   getDashboardStats,
+  getVenueStats,
   listUsers,
   updateUserStatus,
   togglePasswordMode,
@@ -11,10 +12,12 @@ const {
 } = require('../controllers/admin.controller');
 const authenticate = require('../middleware/auth.middleware');
 const authorize = require('../middleware/role.middleware');
+const { ROLES } = require('../config/roles');
 
-router.use(authenticate, authorize('ADMIN'));
+router.use(authenticate, authorize(ROLES.ADMIN));
 
 router.get('/stats', getDashboardStats);
+router.get('/venue-stats', getVenueStats);
 router.get('/users', listUsers);
 router.post('/users/password-mode', togglePasswordMode);
 router.patch('/users/:id/status', updateUserStatus);

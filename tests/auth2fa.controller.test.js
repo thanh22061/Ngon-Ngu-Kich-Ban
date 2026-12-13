@@ -15,7 +15,6 @@ function createMockDb(initialUsers) {
   const users = initialUsers.map((u) => ({ ...u }));
   const roles = [
     { id: 1, name: 'CUSTOMER' },
-    { id: 2, name: 'OWNER' },
     { id: 3, name: 'ADMIN' },
   ];
 

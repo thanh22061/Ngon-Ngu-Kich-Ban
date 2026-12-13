@@ -44,12 +44,15 @@ function loadFallbackApi() {
     btoa: (value) => Buffer.from(value, 'binary').toString('base64'),
   };
   vm.createContext(sandbox);
+  const rolesSource = fs.readFileSync(path.join(__dirname, '../shared/roles.js'), 'utf8');
+  vm.runInContext(rolesSource, sandbox, { filename: 'shared/roles.js' });
+  sandbox.window.SZRoles = sandbox.SZRoles;
   vm.runInContext(source, sandbox, { filename: 'public/js/api.js' });
   return { api: sandbox.window.api, localStorage };
 }
 
 function readFallbackUsers(localStorage) {
-  const raw = localStorage.getItem('sportzone_fallback_db_v100');
+  const raw = localStorage.getItem('sportzone_fallback_db_v101');
   return raw ? JSON.parse(raw).users : [];
 }
 

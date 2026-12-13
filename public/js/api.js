@@ -8,12 +8,14 @@ const API_BASE = window.location.port === '5173'
   ? 'http://localhost:5000/api/v1'
   : '/api/v1';
 
+const { ROLES, isAdmin } = window.SZRoles;
+
 // Dữ liệu chuẩn đồng bộ với src/prisma/seed.js (dùng khi MySQL chưa bật)
 const INITIAL_FALLBACK_STATE = {
   users: [
     { id: 1, fullName: 'Quản Trị Viên SportZone', email: 'admin@sportzone.vn', phone: '0901000001', password: 'password123', role: 'ADMIN', status: 'ACTIVE' },
-    { id: 2, fullName: 'Chủ Sân EPU Arena', email: 'epu.arena@gmail.com', phone: '0987654321', password: 'password123', role: 'OWNER', status: 'ACTIVE' },
-    { id: 3, fullName: 'Chủ CLB Hồ Tùng Mậu', email: 'hotungmau.badminton@gmail.com', phone: '0912345678', password: 'password123', role: 'OWNER', status: 'ACTIVE' },
+    { id: 2, fullName: 'Quản Trị EPU Arena', email: 'epu.arena@gmail.com', phone: '0987654321', password: 'password123', role: 'ADMIN', status: 'ACTIVE' },
+    { id: 3, fullName: 'Quản Trị CLB Hồ Tùng Mậu', email: 'hotungmau.badminton@gmail.com', phone: '0912345678', password: 'password123', role: 'ADMIN', status: 'ACTIVE' },
     { id: 4, fullName: 'Nguyễn Công Sơn', email: 'son.nguyen@gmail.com', phone: '0981031010', password: 'password123', role: 'CUSTOMER', status: 'ACTIVE' },
     { id: 5, fullName: 'Nguyễn Văn Quang', email: 'quang.nguyen@gmail.com', phone: '0981031020', password: 'password123', role: 'CUSTOMER', status: 'ACTIVE' },
   ],
@@ -9934,8 +9936,8 @@ const INITIAL_FALLBACK_STATE = {
 };
 
 function getFallbackDB() {
-  const CURRENT_KEY = 'sportzone_fallback_db_v100';
-  ['sportzone_fallback_db_v1', 'sportzone_fallback_db_v2', 'sportzone_fallback_db_v3', 'sportzone_fallback_db_v4', 'sportzone_fallback_db_v5'].forEach((k) => {
+  const CURRENT_KEY = 'sportzone_fallback_db_v101';
+  ['sportzone_fallback_db_v1', 'sportzone_fallback_db_v2', 'sportzone_fallback_db_v3', 'sportzone_fallback_db_v4', 'sportzone_fallback_db_v5', 'sportzone_fallback_db_v100'].forEach((k) => {
     try { localStorage.removeItem(k); } catch (_) {}
   });
   const raw = localStorage.getItem(CURRENT_KEY);
@@ -9959,7 +9961,7 @@ function getFallbackDB() {
 }
 
 function saveFallbackDB(db) {
-  localStorage.setItem('sportzone_fallback_db_v100', JSON.stringify(db));
+  localStorage.setItem('sportzone_fallback_db_v101', JSON.stringify(db));
 }
 
 // ===== 2FA (Email OTP) helpers cho chế độ Offline Demo Fallback =====
@@ -10239,7 +10241,7 @@ const api = {
         email: body.email,
         phone: body.phone,
         password: body.password,
-        role: body.role || 'CUSTOMER',
+        role: ROLES.CUSTOMER,
         status: 'ACTIVE',
         twoFactorEnabled: false,
       };
@@ -10305,7 +10307,7 @@ const api = {
           email,
           phone: '09' + String(Date.now()).slice(-8),
           password: 'google_oauth_password',
-          role: 'CUSTOMER',
+          role: ROLES.CUSTOMER,
           avatar: defaultAvatar,
           status: 'ACTIVE',
           twoFactorEnabled: false,
@@ -10473,9 +10475,10 @@ const api = {
     }
 
     if (cleanPath === '/venues/owner/me' && method === 'GET') {
-      const venues = db.venues
-        .filter((v) => currentUser.role === 'ADMIN' || v.ownerId === currentUser.id)
-        .map((v) => hydrateVenue(db, v));
+      if (!isAdmin(currentUser)) {
+        throw new Error('Chỉ Quản trị viên mới có quyền quản lý cụm sân');
+      }
+      const venues = db.venues.map((v) => hydrateVenue(db, v));
       return { venues };
     }
 
@@ -10558,7 +10561,7 @@ const api = {
         closeTime: body.closeTime || '23:00',
         ratingAvg: 5.0,
         reviewCount: 0,
-        status: currentUser.role === 'ADMIN' ? 'APPROVED' : 'PENDING',
+        status: 'APPROVED',
         facilityIds: body.facilityIds || [1, 2],
       };
       db.venues.push(newVenue);
@@ -10717,12 +10720,10 @@ const api = {
     }
 
     if (cleanPath === '/bookings/owner' && method === 'GET') {
-      if (!currentUser) {
-        throw new Error('Vui lòng đăng nhập tài khoản Chủ sân');
+      if (!isAdmin(currentUser)) {
+        throw new Error('Chỉ Quản trị viên mới có quyền quản lý lịch đặt');
       }
-      const bookings = db.bookings
-        .map((b) => hydrateBooking(db, b))
-        .filter((b) => currentUser.role === 'ADMIN' || (b.court && b.court.venue && Number(b.court.venue.ownerId) === Number(currentUser.id)));
+      const bookings = db.bookings.map((b) => hydrateBooking(db, b));
       return { bookings };
     }
 
@@ -10825,9 +10826,12 @@ const api = {
       return null;
     }
 
-    // 10. OWNER & ADMIN STATS
-    if (cleanPath === '/owner/stats' && method === 'GET') {
-      const myVenues = db.venues.filter((v) => currentUser.role === 'ADMIN' || v.ownerId === currentUser.id);
+    // 10. ADMIN: QUẢN LÝ CỤM SÂN & DOANH THU
+    if (cleanPath === '/admin/venue-stats' && method === 'GET') {
+      if (!isAdmin(currentUser)) {
+        throw new Error('Chỉ Quản trị viên mới có quyền xem thống kê');
+      }
+      const myVenues = db.venues;
       const myVenueIds = myVenues.map((v) => v.id);
       const myCourts = db.courts.filter((c) => myVenueIds.includes(c.venueId));
       const myBookings = db.bookings

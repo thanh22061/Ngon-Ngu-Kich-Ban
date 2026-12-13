@@ -37,7 +37,7 @@ async function authenticate(req, res, next) {
       email: user.email,
       fullName: user.fullName,
       phone: user.phone,
-      role: user.role.name, // 'CUSTOMER', 'OWNER', 'ADMIN'
+      role: user.role.name, // 'CUSTOMER' hoặc 'ADMIN'
     };
 
     next();

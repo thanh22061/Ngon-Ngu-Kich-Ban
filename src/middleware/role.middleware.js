@@ -2,7 +2,7 @@ const ApiError = require('../utils/apiError');
 
 /**
  * Middleware kiểm tra phân quyền người dùng
- * @param  {...string} allowedRoles Các vai trò được phép truy cập ('ADMIN', 'OWNER', 'CUSTOMER')
+ * @param  {...string} allowedRoles Các vai trò được phép truy cập ('ADMIN', 'CUSTOMER')
  */
 function authorize(...allowedRoles) {
   return (req, res, next) => {

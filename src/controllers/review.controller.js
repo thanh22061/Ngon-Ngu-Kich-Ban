@@ -1,6 +1,7 @@
 const prisma = require('../config/db');
 const ApiError = require('../utils/apiError');
 const ApiResponse = require('../utils/apiResponse');
+const { ROLES } = require('../config/roles');
 
 /**
  * Hàm tính lại điểm trung bình (ratingAvg) và tổng số đánh giá (reviewCount) của Venue
@@ -146,7 +147,7 @@ async function create(req, res, next) {
 
 /**
  * PATCH /api/v1/reviews/:id/reply
- * Chủ sân phản hồi đánh giá của khách hàng
+ * ADMIN phản hồi đánh giá của khách hàng
  */
 async function replyReview(req, res, next) {
   try {
@@ -164,10 +165,6 @@ async function replyReview(req, res, next) {
 
     if (!review) {
       return next(ApiError.notFound('Không tìm thấy đánh giá'));
-    }
-
-    if (req.user.role !== 'ADMIN' && review.court.venue.ownerId !== req.user.id) {
-      return next(ApiError.forbidden('Bạn không phải chủ sở hữu của cụm sân này'));
     }
 
     const updated = await prisma.review.update({
@@ -205,7 +202,7 @@ async function remove(req, res, next) {
       return next(ApiError.notFound('Không tìm thấy đánh giá'));
     }
 
-    if (req.user.role !== 'ADMIN' && review.userId !== req.user.id) {
+    if (req.user.role !== ROLES.ADMIN && review.userId !== req.user.id) {
       return next(ApiError.forbidden('Bạn không có quyền xóa đánh giá này'));
     }
 

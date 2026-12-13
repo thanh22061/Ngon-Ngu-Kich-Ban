@@ -61,7 +61,7 @@ async function detail(req, res, next) {
 
 /**
  * POST /api/v1/courts
- * Tạo sân con mới (OWNER / ADMIN)
+ * Tạo sân con mới (ADMIN)
  */
 async function create(req, res, next) {
   try {
@@ -74,10 +74,6 @@ async function create(req, res, next) {
     const venue = await prisma.venue.findUnique({ where: { id: parseInt(venueId) } });
     if (!venue) {
       return next(ApiError.notFound('Không tìm thấy cụm sân'));
-    }
-
-    if (req.user.role !== 'ADMIN' && venue.ownerId !== req.user.id) {
-      return next(ApiError.forbidden('Bạn không phải chủ sở hữu cụm sân này'));
     }
 
     const court = await prisma.court.create({
@@ -123,7 +119,7 @@ async function create(req, res, next) {
 
 /**
  * PUT /api/v1/courts/:id
- * Cập nhật thông tin & trạng thái sân con (OWNER / ADMIN)
+ * Cập nhật thông tin & trạng thái sân con (ADMIN)
  */
 async function update(req, res, next) {
   try {
@@ -138,10 +134,6 @@ async function update(req, res, next) {
 
     if (!court) {
       return next(ApiError.notFound('Không tìm thấy sân con'));
-    }
-
-    if (req.user.role !== 'ADMIN' && court.venue.ownerId !== req.user.id) {
-      return next(ApiError.forbidden('Bạn không có quyền chỉnh sửa sân con này'));
     }
 
     const updated = await prisma.court.update({
@@ -163,7 +155,7 @@ async function update(req, res, next) {
 
 /**
  * DELETE /api/v1/courts/:id
- * Xoá sân con (OWNER / ADMIN) - Từ chối nếu còn lịch đặt đang hoạt động
+ * Xoá sân con (ADMIN) - Từ chối nếu còn lịch đặt đang hoạt động
  */
 async function remove(req, res, next) {
   try {
@@ -177,10 +169,6 @@ async function remove(req, res, next) {
 
     if (!court) {
       return next(ApiError.notFound('Không tìm thấy sân con'));
-    }
-
-    if (req.user.role !== 'ADMIN' && court.venue.ownerId !== req.user.id) {
-      return next(ApiError.forbidden('Bạn không có quyền xoá sân con này'));
     }
 
     // Kiểm tra ngoại lệ: Không cho xóa nếu sân con còn lịch đặt đang hoạt động
@@ -209,7 +197,7 @@ async function remove(req, res, next) {
 
 /**
  * POST /api/v1/courts/:id/price-rules
- * Thêm cấu hình khung giá cho sân con (OWNER / ADMIN)
+ * Thêm cấu hình khung giá cho sân con (ADMIN)
  */
 async function addPriceRule(req, res, next) {
   try {
@@ -228,10 +216,6 @@ async function addPriceRule(req, res, next) {
 
     if (!court) {
       return next(ApiError.notFound('Không tìm thấy sân con'));
-    }
-
-    if (req.user.role !== 'ADMIN' && court.venue.ownerId !== req.user.id) {
-      return next(ApiError.forbidden('Bạn không có quyền cấu hình giá cho sân này'));
     }
 
     const rule = await prisma.priceRule.create({
@@ -254,7 +238,7 @@ async function addPriceRule(req, res, next) {
 
 /**
  * PUT /api/v1/courts/price-rules/:ruleId
- * Cập nhật một khung giá (OWNER / ADMIN)
+ * Cập nhật một khung giá (ADMIN)
  */
 async function updatePriceRule(req, res, next) {
   try {
@@ -268,10 +252,6 @@ async function updatePriceRule(req, res, next) {
 
     if (!rule) {
       return next(ApiError.notFound('Không tìm thấy khung giá'));
-    }
-
-    if (req.user.role !== 'ADMIN' && rule.court.venue.ownerId !== req.user.id) {
-      return next(ApiError.forbidden('Bạn không có quyền chỉnh sửa khung giá này'));
     }
 
     const updated = await prisma.priceRule.update({
@@ -294,7 +274,7 @@ async function updatePriceRule(req, res, next) {
 
 /**
  * DELETE /api/v1/courts/price-rules/:ruleId
- * Xoá một khung giá (OWNER / ADMIN)
+ * Xoá một khung giá (ADMIN)
  */
 async function deletePriceRule(req, res, next) {
   try {
@@ -309,10 +289,6 @@ async function deletePriceRule(req, res, next) {
       return next(ApiError.notFound('Không tìm thấy khung giá'));
     }
 
-    if (req.user.role !== 'ADMIN' && rule.court.venue.ownerId !== req.user.id) {
-      return next(ApiError.forbidden('Bạn không có quyền xoá khung giá này'));
-    }
-
     await prisma.priceRule.delete({ where: { id: parseInt(ruleId) } });
 
     return ApiResponse.success(res, null, 'Xoá khung giá thành công');
@@ -323,7 +299,7 @@ async function deletePriceRule(req, res, next) {
 
 /**
  * POST /api/v1/courts/:id/images
- * Upload hoặc thêm hình ảnh cho sân con (OWNER / ADMIN)
+ * Upload hoặc thêm hình ảnh cho sân con (ADMIN)
  */
 async function addCourtImage(req, res, next) {
   try {
@@ -338,10 +314,6 @@ async function addCourtImage(req, res, next) {
 
     if (!court) {
       return next(ApiError.notFound('Không tìm thấy sân con'));
-    }
-
-    if (req.user.role !== 'ADMIN' && court.venue.ownerId !== req.user.id) {
-      return next(ApiError.forbidden('Bạn không có quyền thêm ảnh cho sân này'));
     }
 
     const finalUrl = req.file ? `${BASE_URL}/uploads/${req.file.filename}` : imageUrl;

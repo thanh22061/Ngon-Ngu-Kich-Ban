@@ -1,4 +1,5 @@
 const ApiError = require('../utils/apiError');
+const { ROLES } = require('../config/roles');
 
 function validateRegister(req, res, next) {
   const { fullName, email, phone, password, role } = req.body;
@@ -21,8 +22,8 @@ function validateRegister(req, res, next) {
     return next(ApiError.badRequest('Mật khẩu phải có tối thiểu 6 ký tự'));
   }
 
-  if (role && !['CUSTOMER', 'OWNER'].includes(role)) {
-    return next(ApiError.badRequest('Vai trò đăng ký không hợp lệ (CUSTOMER hoặc OWNER)'));
+  if (role && role !== ROLES.CUSTOMER) {
+    return next(ApiError.badRequest('Vai trò đăng ký không hợp lệ (chỉ CUSTOMER)'));
   }
 
   next();

@@ -102,10 +102,6 @@
           class="nav-btn text-xs font-semibold text-slate-700 hover:text-[#15803d] transition">
           Cách đặt sân
         </button>
-        <button onclick="app.navigate('owner')" data-nav="owner" id="nav-owner"
-          class="nav-btn hidden text-xs font-semibold text-slate-700 hover:text-[#15803d] transition">
-          Quản lý chủ sân
-        </button>
         <button onclick="app.navigate('admin')" data-nav="admin" id="nav-admin"
           class="nav-btn hidden text-xs font-semibold text-slate-700 hover:text-[#15803d] transition">
           Quản trị Admin
@@ -250,7 +246,7 @@
         <div class="md:col-span-3 space-y-2.5 text-xs">
           <h4 class="font-bold text-white mb-3">Dành cho đối tác</h4>
           <p><a href="#" onclick="app.handlePartnerClick(); return false;"
-              class="text-slate-400 hover:text-white transition">Đăng ký chủ sân</a></p>
+              class="text-slate-400 hover:text-white transition">Đăng nhập quản trị</a></p>
           <p><a href="#" onclick="app.handlePartnerClick(); return false;"
               class="text-slate-400 hover:text-white transition">Giải pháp quản lý</a></p>
           <p class="text-slate-400">Hỗ trợ 07:00 – 23:00 mỗi ngày</p>
@@ -282,6 +278,7 @@
 
   <!-- SCRIPTS -->
   <script src="/js/qrcode.min.js"></script>
+  <script src="/shared/roles.js"></script>
   <script src="/js/api.js?v=20261113_optimized"></script>
   <script src="/js/app.js?v=20261113_optimized"></script>
 </body>

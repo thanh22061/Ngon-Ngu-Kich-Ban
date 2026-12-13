@@ -4,6 +4,7 @@ const path = require('path');
 const os = require('os');
 const bcrypt = require('bcryptjs');
 const passwordVault = require('../utils/passwordVault');
+const { runMigrations } = require('./migrations');
 
 const SQLCMD_PATHS = [
   'C:\\Program Files\\Microsoft SQL Server\\Client SDK\\ODBC\\180\\Tools\\Binn\\SQLCMD.EXE',
@@ -196,23 +197,9 @@ class SqlServerBridge {
     this.setupModels();
   }
 
-  ensureTwoFactorColumns() {
-    runTSQL(`
-      IF COL_LENGTH('dbo.users', 'two_factor_enabled') IS NULL
-        ALTER TABLE dbo.users ADD [two_factor_enabled] BIT NOT NULL CONSTRAINT [DF_users_2fa_enabled] DEFAULT 0;
-      IF COL_LENGTH('dbo.users', 'two_factor_otp_hash') IS NULL
-        ALTER TABLE dbo.users ADD [two_factor_otp_hash] VARCHAR(255) NULL;
-      IF COL_LENGTH('dbo.users', 'two_factor_otp_expires') IS NULL
-        ALTER TABLE dbo.users ADD [two_factor_otp_expires] DATETIME2 NULL;
-      IF COL_LENGTH('dbo.users', 'two_factor_otp_attempts') IS NULL
-        ALTER TABLE dbo.users ADD [two_factor_otp_attempts] INT NOT NULL CONSTRAINT [DF_users_2fa_attempts] DEFAULT 0;
-      IF COL_LENGTH('dbo.users', 'two_factor_otp_sent_at') IS NULL
-        ALTER TABLE dbo.users ADD [two_factor_otp_sent_at] DATETIME2 NULL;
-    `);
-  }
-
   async $connect() {
-    this.ensureTwoFactorColumns();
+    // Tự chữa lành schema: bổ sung cột 2FA + xóa role OWNER (idempotent)
+    runMigrations(runTSQL);
     this.syncFromSqlServer(true);
     // Tự động nạp đủ 100 cụm sân (5 môn x 20 sân) nếu DB cũ trong SQL Server mới chỉ có < 100 sân
     if (!this.tables.venues || this.tables.venues.length < 100) {

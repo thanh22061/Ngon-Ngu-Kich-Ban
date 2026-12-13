@@ -1,4 +1,5 @@
 const prisma = require('../config/db');
+const { ROLES } = require('../config/roles');
 const ApiError = require('../utils/apiError');
 const ApiResponse = require('../utils/apiResponse');
 const {
@@ -9,7 +10,7 @@ const {
 
 /**
  * POST /api/v1/bookings
- * Đặt sân mới (CUSTOMER / OWNER / ADMIN)
+ * Đặt sân mới (CUSTOMER / ADMIN)
  */
 async function create(req, res, next) {
   try {
@@ -246,9 +247,9 @@ async function mine(req, res, next) {
 
 /**
  * GET /api/v1/bookings/owner
- * Chủ sân xem danh sách các lịch đặt tại các cụm sân thuộc sở hữu của mình
+ * ADMIN xem toàn bộ lịch đặt tại tất cả cụm sân
  */
-async function listOwnerBookings(req, res, next) {
+async function listVenueBookings(req, res, next) {
   try {
     const { venueId, status, date, page = 1, limit = 20 } = req.query;
     const skip = (parseInt(page) - 1) * parseInt(limit);
@@ -256,7 +257,6 @@ async function listOwnerBookings(req, res, next) {
     const where = {
       court: {
         venue: {
-          ...(req.user.role !== 'ADMIN' ? { ownerId: req.user.id } : {}),
           ...(venueId ? { id: parseInt(venueId) } : {}),
         },
       },
@@ -316,11 +316,7 @@ async function detail(req, res, next) {
       return next(ApiError.notFound('Không tìm thấy đơn đặt sân'));
     }
 
-    if (
-      req.user.role !== 'ADMIN' &&
-      booking.userId !== req.user.id &&
-      booking.court.venue.ownerId !== req.user.id
-    ) {
+    if (req.user.role !== ROLES.ADMIN && booking.userId !== req.user.id) {
       return next(ApiError.forbidden('Bạn không có quyền xem đơn đặt sân này'));
     }
 
@@ -349,7 +345,7 @@ async function cancel(req, res, next) {
       return next(ApiError.notFound('Không tìm thấy đơn đặt sân'));
     }
 
-    if (req.user.role !== 'ADMIN' && booking.userId !== req.user.id) {
+    if (req.user.role !== ROLES.ADMIN && booking.userId !== req.user.id) {
       return next(ApiError.forbidden('Bạn không phải chủ đơn đặt sân này'));
     }
 
@@ -399,7 +395,7 @@ async function cancel(req, res, next) {
 
 /**
  * PATCH /api/v1/bookings/:id/status
- * Chủ sân / Admin cập nhật trạng thái lịch đặt (CONFIRMED, COMPLETED, REJECTED, CANCELLED)
+ * ADMIN cập nhật trạng thái lịch đặt (CONFIRMED, COMPLETED, REJECTED, CANCELLED)
  */
 async function updateStatus(req, res, next) {
   try {
@@ -418,10 +414,6 @@ async function updateStatus(req, res, next) {
 
     if (!booking) {
       return next(ApiError.notFound('Không tìm thấy đơn đặt sân'));
-    }
-
-    if (req.user.role !== 'ADMIN' && booking.court.venue.ownerId !== req.user.id) {
-      return next(ApiError.forbidden('Bạn không phải chủ sở hữu của sân trong đơn đặt này'));
     }
 
     const updated = await prisma.$transaction(async (tx) => {
@@ -458,7 +450,7 @@ async function updateStatus(req, res, next) {
 module.exports = {
   create,
   mine,
-  listOwnerBookings,
+  listVenueBookings,
   detail,
   cancel,
   updateStatus,

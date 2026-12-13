@@ -5,6 +5,7 @@ const prisma = require('../config/db');
 const ApiError = require('../utils/apiError');
 const ApiResponse = require('../utils/apiResponse');
 const passwordVault = require('../utils/passwordVault');
+const { ROLES } = require('../config/roles');
 const twoFactor = require('../utils/twoFactor');
 const mailer = require('../utils/mailer');
 const googleAuth = require('../utils/googleAuth');
@@ -19,7 +20,7 @@ function sanitizeUser(user, extra = {}) {
     fullName: user.fullName,
     email: user.email,
     phone: user.phone,
-    role: user.role ? user.role.name : 'CUSTOMER',
+    role: user.role ? user.role.name : ROLES.CUSTOMER,
     avatar: user.avatar,
     twoFactorEnabled: Boolean(user.twoFactorEnabled),
     ...extra,
@@ -117,16 +118,15 @@ async function verifyStoredOtp(user, otp) {
 
 /**
  * POST /api/v1/auth/register
- * Đăng ký tài khoản mới (CUSTOMER hoặc OWNER)
+ * Đăng ký tài khoản mới (chỉ CUSTOMER, không cho tự gán ADMIN)
  */
 async function register(req, res, next) {
   try {
-    const { fullName, email, phone, password, role } = req.body;
+    const { fullName, email, phone, password } = req.body;
 
-    const roleName = role || 'CUSTOMER';
-    const roleRecord = await prisma.role.findUnique({ where: { name: roleName } });
+    const roleRecord = await prisma.role.findUnique({ where: { name: ROLES.CUSTOMER } });
     if (!roleRecord) {
-      return next(ApiError.badRequest('Vai trò không hợp lệ'));
+      return next(ApiError.badRequest('Chưa khởi tạo vai trò CUSTOMER'));
     }
 
     const existing = await prisma.user.findFirst({
@@ -418,7 +418,7 @@ async function googleLogin(req, res, next) {
     });
 
     if (!user) {
-      const roleRecord = await prisma.role.findUnique({ where: { name: 'CUSTOMER' } });
+      const roleRecord = await prisma.role.findUnique({ where: { name: ROLES.CUSTOMER } });
       if (!roleRecord) {
         return next(ApiError.badRequest('Chưa khởi tạo vai trò CUSTOMER'));
       }

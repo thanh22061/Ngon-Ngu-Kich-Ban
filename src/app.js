@@ -24,6 +24,9 @@ app.use(express.urlencoded({ extended: true }));
 // Serve static uploaded images
 app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 
+// Serve module dùng chung Backend + Frontend (UMD)
+app.use('/shared', express.static(path.join(__dirname, '../shared')));
+
 // Serve Frontend static files
 const publicDir = path.join(__dirname, '../public');
 app.use(express.static(publicDir));

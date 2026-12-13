@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const prisma = require('../config/db');
 const ApiError = require('../utils/apiError');
 const ApiResponse = require('../utils/apiResponse');
+const { ROLES } = require('../config/roles');
 const { BASE_URL } = require('../config/environment');
 
 const VNP_HASH_SECRET = process.env.VNP_HASH_SECRET || 'SPORTZONEVNPAYSANDBOXSECRET2026';
@@ -29,7 +30,7 @@ async function createPaymentUrl(req, res, next) {
       return next(ApiError.notFound('Không tìm thấy đơn đặt sân'));
     }
 
-    if (booking.userId !== req.user.id && req.user.role !== 'ADMIN') {
+    if (req.user.role !== ROLES.ADMIN && booking.userId !== req.user.id) {
       return next(ApiError.forbidden('Bạn không có quyền thanh toán đơn này'));
     }
 
@@ -209,11 +210,7 @@ async function confirmPayment(req, res, next) {
       return next(ApiError.notFound('Không tìm thấy đơn đặt sân'));
     }
 
-    if (
-      req.user.role !== 'ADMIN' &&
-      booking.userId !== req.user.id &&
-      booking.court.venue.ownerId !== req.user.id
-    ) {
+    if (req.user.role !== ROLES.ADMIN && booking.userId !== req.user.id) {
       return next(ApiError.forbidden('Bạn không có quyền xác nhận thanh toán cho đơn này'));
     }
 
@@ -269,7 +266,7 @@ async function confirmPayment(req, res, next) {
 
 /**
  * POST /api/v1/payments/:bookingId/refund
- * Xử lý hoàn tiền cọc (OWNER / ADMIN)
+ * Xử lý hoàn tiền cọc (ADMIN)
  */
 async function refundPayment(req, res, next) {
   try {
@@ -282,10 +279,6 @@ async function refundPayment(req, res, next) {
 
     if (!booking || !booking.payment) {
       return next(ApiError.notFound('Không tìm thấy thông tin thanh toán của đơn này'));
-    }
-
-    if (req.user.role !== 'ADMIN' && booking.court.venue.ownerId !== req.user.id) {
-      return next(ApiError.forbidden('Chỉ Quản trị viên hoặc Chủ sân mới có quyền duyệt hoàn tiền'));
     }
 
     if (booking.payment.status !== 'PAID') {

@@ -245,16 +245,15 @@ IF NOT EXISTS (SELECT 1 FROM [dbo].[roles])
 BEGIN
     INSERT INTO [dbo].[roles] ([name], [description]) VALUES
     ('CUSTOMER', N'Khách hàng đặt sân'),
-    ('OWNER', N'Chủ cơ sở cụm sân'),
     ('ADMIN', N'Quản trị viên hệ thống');
 
     -- Mật khẩu mặc định chữ rõ 'password123'
     DECLARE @pwd VARCHAR(255) = 'password123';
 
     INSERT INTO [dbo].[users] ([role_id], [full_name], [email], [phone], [password], [status]) VALUES
-    (3, N'Quản Trị Viên SportZone', 'admin@sportzone.vn', '0901000001', @pwd, 'ACTIVE'),
-    (2, N'Chủ Sân EPU Arena', 'epu.arena@gmail.com', '0987654321', @pwd, 'ACTIVE'),
-    (2, N'Chủ CLB Hồ Tùng Mậu', 'hotungmau.badminton@gmail.com', '0912345678', @pwd, 'ACTIVE'),
+    (2, N'Quản Trị Viên SportZone', 'admin@sportzone.vn', '0901000001', @pwd, 'ACTIVE'),
+    (2, N'Quản Trị EPU Arena', 'epu.arena@gmail.com', '0987654321', @pwd, 'ACTIVE'),
+    (2, N'Quản Trị CLB Hồ Tùng Mậu', 'hotungmau.badminton@gmail.com', '0912345678', @pwd, 'ACTIVE'),
     (1, N'Nguyễn Công Sơn', 'son.nguyen@gmail.com', '0981031010', @pwd, 'ACTIVE'),
     (1, N'Nguyễn Văn Quang', 'quang.nguyen@gmail.com', '0981031020', @pwd, 'ACTIVE');
 
@@ -319,7 +318,7 @@ IF NOT EXISTS (SELECT 1 FROM dbo.sports WHERE slug = 'bong-ro')
 GO
 
 DECLARE @owner1 INT = (SELECT TOP 1 id FROM dbo.users WHERE email = 'epu.arena@gmail.com');
-IF @owner1 IS NULL SELECT TOP 1 @owner1 = id FROM dbo.users WHERE role_id = (SELECT TOP 1 id FROM dbo.roles WHERE name = 'OWNER');
+IF @owner1 IS NULL SELECT TOP 1 @owner1 = id FROM dbo.users WHERE role_id = (SELECT TOP 1 id FROM dbo.roles WHERE name = 'ADMIN');
 IF @owner1 IS NULL SELECT TOP 1 @owner1 = id FROM dbo.users ORDER BY id;
 IF @owner1 IS NULL SET @owner1 = 1;
 

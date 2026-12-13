@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const {
   list,
-  listMyVenues,
+  listManagedVenues,
   detail,
   getAvailability,
   create,
@@ -11,18 +11,19 @@ const {
 } = require('../controllers/venue.controller');
 const authenticate = require('../middleware/auth.middleware');
 const authorize = require('../middleware/role.middleware');
+const { ROLES } = require('../config/roles');
 
-// Owner route (phải đặt trước /:slug)
-router.get('/owner/me', authenticate, authorize('OWNER', 'ADMIN'), listMyVenues);
+// Quản lý cụm sân (phải đặt trước /:slug)
+router.get('/owner/me', authenticate, authorize(ROLES.ADMIN), listManagedVenues);
 
 // Public routes
 router.get('/', list);
 router.get('/:id/availability', getAvailability);
 router.get('/:slug', detail);
 
-// Owner / Admin CRUD
-router.post('/', authenticate, authorize('OWNER', 'ADMIN'), create);
-router.put('/:id', authenticate, authorize('OWNER', 'ADMIN'), update);
-router.delete('/:id', authenticate, authorize('OWNER', 'ADMIN'), remove);
+// Admin CRUD
+router.post('/', authenticate, authorize(ROLES.ADMIN), create);
+router.put('/:id', authenticate, authorize(ROLES.ADMIN), update);
+router.delete('/:id', authenticate, authorize(ROLES.ADMIN), remove);
 
 module.exports = router;

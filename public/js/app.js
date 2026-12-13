@@ -9,6 +9,8 @@
  * 6. Lịch đặt của tôi (Tabs trạng thái, thẻ đặt sân, chi tiết lượt đặt, nút thanh toán/hủy/đánh giá)
  */
 
+const { isAdmin } = window.SZRoles;
+
 const app = {
   currentPage: 'home',
   sports: [],
@@ -187,7 +189,6 @@ const app = {
     const userActions = document.getElementById('user-actions');
     const notifWrapper = document.getElementById('notif-wrapper');
     const navMyBookings = document.getElementById('nav-my-bookings');
-    const navOwner = document.getElementById('nav-owner');
     const navAdmin = document.getElementById('nav-admin');
 
     if (user) {
@@ -223,12 +224,8 @@ const app = {
         navMyBookings.classList.remove('hidden');
         navMyBookings.classList.add('inline-flex');
       }
-      if (navOwner) {
-        if (user.role === 'OWNER' || user.role === 'ADMIN') navOwner.classList.remove('hidden');
-        else navOwner.classList.add('hidden');
-      }
       if (navAdmin) {
-        if (user.role === 'ADMIN') navAdmin.classList.remove('hidden');
+        if (isAdmin(user)) navAdmin.classList.remove('hidden');
         else navAdmin.classList.add('hidden');
       }
 
@@ -244,7 +241,6 @@ const app = {
         navMyBookings.classList.add('hidden');
         navMyBookings.classList.remove('inline-flex');
       }
-      if (navOwner) navOwner.classList.add('hidden');
       if (navAdmin) navAdmin.classList.add('hidden');
     }
   },
@@ -342,14 +338,13 @@ const app = {
 
   handlePartnerClick() {
     const user = api.getCurrentUser();
-    if (user && (user.role === 'OWNER' || user.role === 'ADMIN')) {
+    if (isAdmin(user)) {
       this.navigate('owner');
+    } else if (user) {
+      this.toast('Chỉ Quản trị viên mới truy cập khu vực quản lý cụm sân', 'error');
     } else {
-      this.openAuthModal('register');
-      setTimeout(() => {
-        const roleSel = document.getElementById('reg-role');
-        if (roleSel) roleSel.value = 'OWNER';
-      }, 100);
+      // Chỉ ADMIN quản lý cụm sân, không còn đăng ký tự do vai trò chủ sân
+      this.openAuthModal('login');
     }
   },
 
@@ -1408,10 +1403,10 @@ const app = {
           </div>
         </section>
 
-        <!-- 8. BANNER DÀNH CHO CHỦ SÂN (FIGMA LẤP ĐẦY LỊCH SÂN) -->
+        <!-- 8. BANNER DÀNH CHO QUẢN TRỊ VIÊN CỤM SÂN -->
         <div class="sannha-hero-bg rounded-3xl p-8 sm:p-10 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-6 shadow-lg">
           <div>
-            <span class="text-[10px] font-bold text-limeaccent uppercase tracking-wider">Dành cho chủ sân</span>
+            <span class="text-[10px] font-bold text-limeaccent uppercase tracking-wider">Dành cho quản trị viên</span>
             <h3 class="font-display font-extrabold text-xl sm:text-2xl tracking-tight mt-1">Lấp đầy lịch sân. Mở rộng cuộc chơi.</h3>
             <p class="text-xs text-emerald-100/90 mt-1 max-w-lg leading-relaxed">
               Tiếp cận hàng ngàn người chơi thể thao tại Hà Nội và quản lý lịch đặt trống hoàn toàn tự động.
@@ -1421,7 +1416,7 @@ const app = {
             onclick="app.handlePartnerClick()"
             class="tactile-btn tactile-btn-accent px-6 py-3.5 rounded-2xl text-xs font-black shadow-md shrink-0"
           >
-            <span>Đăng ký chủ sân</span>
+            <span>Đăng nhập quản trị</span>
             <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
           </button>
         </div>
@@ -3982,7 +3977,7 @@ const app = {
   },
 
   // =========================================================================
-  // 6. KHU VỰC CHỦ SÂN (OWNER DASHBOARD) & ADMIN DASHBOARD
+  // 6. KHU VỰC QUẢN LÝ CỤM SÂN (ADMIN) & ADMIN DASHBOARD
   // =========================================================================
   async renderOwnerDashboard() {
     const container = document.getElementById('app-content');
@@ -3990,7 +3985,7 @@ const app = {
 
     try {
       const [statsRes, myVenuesRes, ownerBookingsRes] = await Promise.all([
-        api.request('/owner/stats'),
+        api.request('/admin/venue-stats'),
         api.request('/venues/owner/me'),
         api.request('/bookings/owner'),
       ]);
@@ -4004,7 +3999,7 @@ const app = {
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <h1 class="text-2xl font-black text-slate-900">Quản Lý Cụm Sân & Doanh Thu (Chủ Sân)</h1>
+              <h1 class="text-2xl font-black text-slate-900">Quản Lý Cụm Sân & Doanh Thu (Quản Trị Viên)</h1>
               <p class="text-xs text-slate-500 mt-1">Quản lý cơ sở, sân con, khung giá giờ vàng và phê duyệt lượt đặt của khách</p>
             </div>
             <div class="flex gap-2">
@@ -4364,9 +4359,14 @@ const app = {
 
       container.innerHTML = `
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-          <div>
-            <h1 class="text-2xl font-black text-slate-900">Quản Trị Hệ Thống (Admin)</h1>
-            <p class="text-xs text-slate-500 mt-1">Kiểm duyệt cụm sân mới, quản lý tài khoản, bật/tắt mã hóa mật khẩu SQL Server và giám sát hoạt động</p>
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h1 class="text-2xl font-black text-slate-900">Quản Trị Hệ Thống (Admin)</h1>
+              <p class="text-xs text-slate-500 mt-1">Kiểm duyệt cụm sân mới, quản lý tài khoản, bật/tắt mã hóa mật khẩu SQL Server và giám sát hoạt động</p>
+            </div>
+            <button onclick="app.navigate('owner')" class="px-4 py-2 rounded-xl bg-brand-700 hover:bg-brand-800 text-white text-xs font-bold shadow-xs shrink-0">
+              Quản lý cụm sân & doanh thu
+            </button>
           </div>
 
           <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -4463,8 +4463,6 @@ const app = {
                             <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${
                               roleName === 'ADMIN'
                                 ? 'bg-sky-100 text-sky-800'
-                                : roleName === 'OWNER'
-                                ? 'bg-amber-100 text-amber-800'
                                 : 'bg-slate-100 text-slate-700'
                             }">${roleName}</span>
                           </td>
@@ -5355,7 +5353,7 @@ const app = {
                 Khách hàng
               </button>
               <button onclick="app.quickDemoLogin('epu.arena@gmail.com', 'password123')" class="py-1.5 px-2 rounded-xl bg-white hover:bg-amber-100 text-amber-800 font-bold border border-amber-200">
-                Chủ sân
+                Admin cụm sân
               </button>
               <button onclick="app.quickDemoLogin('admin@sportzone.vn', 'password123')" class="py-1.5 px-2 rounded-xl bg-white hover:bg-sky-100 text-sky-800 font-bold border border-sky-200">
                 Admin
@@ -5406,18 +5404,9 @@ const app = {
                 <input id="reg-phone" type="text" placeholder="0981234567" class="w-full px-3 py-2 rounded-xl border border-slate-200" />
               </div>
             </div>
-            <div class="grid grid-cols-2 gap-3">
-              <div>
-                <label class="block font-bold text-slate-700 mb-1">Mật khẩu</label>
-                <input id="reg-password" type="password" placeholder="******" class="w-full px-3 py-2 rounded-xl border border-slate-200" />
-              </div>
-              <div>
-                <label class="block font-bold text-slate-700 mb-1">Vai trò</label>
-                <select id="reg-role" class="w-full px-3 py-2 rounded-xl border border-slate-200 font-semibold">
-                  <option value="CUSTOMER">Khách hàng đặt sân</option>
-                  <option value="OWNER">Chủ cơ sở cụm sân</option>
-                </select>
-              </div>
+            <div>
+              <label class="block font-bold text-slate-700 mb-1">Mật khẩu</label>
+              <input id="reg-password" type="password" placeholder="******" class="w-full px-3 py-2 rounded-xl border border-slate-200" />
             </div>
             <button onclick="app.submitRegister()" class="w-full py-2.5 rounded-xl bg-brand-700 hover:bg-brand-800 text-white font-bold text-xs shadow-xs">
               Tạo tài khoản
@@ -5600,10 +5589,8 @@ const app = {
       this.renderMyBookings();
     } else if (this.currentPage === 'matchmaking') {
       this.renderMatchmakingPage();
-    } else if (user && user.role === 'ADMIN') {
+    } else if (isAdmin(user)) {
       this.navigate('admin');
-    } else if (user && user.role === 'OWNER') {
-      this.navigate('owner');
     } else {
       this.navigate('home');
     }
@@ -5787,12 +5774,11 @@ const app = {
     const email = document.getElementById('reg-email')?.value;
     const phone = document.getElementById('reg-phone')?.value;
     const password = document.getElementById('reg-password')?.value;
-    const role = document.getElementById('reg-role')?.value;
 
     try {
       const res = await api.request('/auth/register', {
         method: 'POST',
-        body: JSON.stringify({ fullName, email, phone, password, role }),
+        body: JSON.stringify({ fullName, email, phone, password }),
       });
       api.setAuth(res.token, res.user);
       this.closeModal();

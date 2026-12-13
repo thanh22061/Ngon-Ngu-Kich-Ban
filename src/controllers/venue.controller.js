@@ -83,12 +83,12 @@ async function list(req, res, next) {
 
 /**
  * GET /api/v1/venues/owner/me
- * Chủ sân lấy danh sách cụm sân thuộc sở hữu của mình
+ * ADMIN lấy toàn bộ cụm sân để quản lý (không lọc theo chủ sở hữu)
  */
-async function listMyVenues(req, res, next) {
+async function listManagedVenues(req, res, next) {
   try {
     const venues = await prisma.venue.findMany({
-      where: { ownerId: req.user.id },
+      where: {},
       include: {
         sport: true,
         courts: {
@@ -250,7 +250,7 @@ async function getAvailability(req, res, next) {
 
 /**
  * POST /api/v1/venues
- * Tạo cụm sân mới (OWNER / ADMIN)
+ * Tạo cụm sân mới (ADMIN tạo thì duyệt luôn)
  */
 async function create(req, res, next) {
   try {
@@ -295,7 +295,7 @@ async function create(req, res, next) {
         closeTime: closeTime || '23:00',
         latitude: latitude !== undefined && latitude !== '' ? parseFloat(latitude) : 21.0285,
         longitude: longitude !== undefined && longitude !== '' ? parseFloat(longitude) : 105.8048,
-        status: req.user.role === 'ADMIN' ? 'APPROVED' : 'PENDING',
+        status: 'APPROVED',
         ...(Array.isArray(facilityIds) && facilityIds.length > 0
           ? {
               venueFacilities: {
@@ -318,7 +318,7 @@ async function create(req, res, next) {
 
 /**
  * PUT /api/v1/venues/:id
- * Cập nhật thông tin cụm sân (OWNER / ADMIN)
+ * Cập nhật thông tin cụm sân (ADMIN)
  */
 async function update(req, res, next) {
   try {
@@ -342,10 +342,6 @@ async function update(req, res, next) {
     const venue = await prisma.venue.findUnique({ where: { id: venueId } });
     if (!venue) {
       return next(ApiError.notFound('Không tìm thấy cụm sân'));
-    }
-
-    if (req.user.role !== 'ADMIN' && venue.ownerId !== req.user.id) {
-      return next(ApiError.forbidden('Bạn không phải chủ sở hữu cụm sân này'));
     }
 
     const updated = await prisma.$transaction(async (tx) => {
@@ -392,7 +388,7 @@ async function update(req, res, next) {
 
 /**
  * DELETE /api/v1/venues/:id
- * Xoá cụm sân (OWNER / ADMIN)
+ * Xoá cụm sân (ADMIN) - Từ chối nếu còn lịch đặt đang hoạt động
  */
 async function remove(req, res, next) {
   try {
@@ -402,10 +398,6 @@ async function remove(req, res, next) {
     const venue = await prisma.venue.findUnique({ where: { id: venueId } });
     if (!venue) {
       return next(ApiError.notFound('Không tìm thấy cụm sân'));
-    }
-
-    if (req.user.role !== 'ADMIN' && venue.ownerId !== req.user.id) {
-      return next(ApiError.forbidden('Bạn không có quyền xoá cụm sân này'));
     }
 
     // Kiểm tra xem cụm sân còn lịch đặt đang active không
@@ -434,7 +426,7 @@ async function remove(req, res, next) {
 
 module.exports = {
   list,
-  listMyVenues,
+  listManagedVenues,
   detail,
   getAvailability,
   create,

@@ -12,10 +12,9 @@
   - Tra cứu khung giờ trống theo ngày, tự động tính giá giờ thường / giờ vàng cao điểm.
   - Chống trùng lịch đặt sân 100%, áp dụng mã giảm giá (`CHAOBANMOI`, `CUOITUANVUI`).
   - Hỗ trợ thanh toán qua **Cổng VNPay Sandbox** hoặc tiền mặt tại sân; hoàn tiền tự động khi hủy trước giờ chơi tối thiểu 2 tiếng.
-- **Phân quyền 3 vai trò (`CUSTOMER`, `OWNER`, `ADMIN`)**:
+- **Phân quyền 2 vai trò (`CUSTOMER`, `ADMIN`)**:
   - **Khách hàng (`CUSTOMER`)**: Tìm kiếm sân, lọc trên bản đồ, đặt lịch, thanh toán VNPay, quản lý lịch đặt & đánh giá sân.
-  - **Chủ sân (`OWNER`)**: Quản lý cụm sân, sân con, cấu hình bảng giá theo khung giờ, duyệt đơn đặt sân, phản hồi đánh giá, thống kê doanh thu.
-  - **Quản trị viên (`ADMIN`)**: Phê duyệt cụm sân mới, quản lý tài khoản người dùng, quản lý danh mục môn thể thao & mã giảm giá toàn hệ thống.
+  - **Quản trị viên (`ADMIN`)**: Quản lý toàn bộ cụm sân, sân con, bảng giá theo khung giờ, duyệt đơn đặt sân, phản hồi đánh giá, xem thống kê doanh thu; đồng thời phê duyệt cụm sân mới, quản lý tài khoản người dùng, danh mục môn thể thao & mã giảm giá toàn hệ thống.
 
 ---
 
@@ -39,8 +38,10 @@ Mở **SQL Server Management Studio (SSMS)** kết nối tới `.\SQLEXPRESS` v�
 
 Hoặc chạy bằng lệnh tự động:
 ```bash
-npm run prisma:seed
+npm run seed
 ```
+
+> **Nâng cấp từ bản cũ**: khi server khởi động, migration idempotent trong `src/config/migrations.js` tự chuyển các tài khoản role `OWNER` cũ sang `ADMIN`, giữ nguyên `venues.owner_id` và xóa role `OWNER`. Dự án hiện chỉ còn 2 role `CUSTOMER` và `ADMIN`.
 
 ### 3. Khởi chạy Server
 ```bash
@@ -54,5 +55,5 @@ Truy cập ứng dụng tại: **http://localhost:5000**
 | Vai trò | Email | Mật khẩu |
 | :--- | :--- | :--- |
 | **Khách hàng (Customer)** | `son.nguyen@gmail.com` | `password123` |
-| **Chủ sân (Owner)** | `epu.arena@gmail.com` | `password123` |
 | **Quản trị viên (Admin)** | `admin@sportzone.vn` | `password123` |
+| **Quản trị viên cụm sân (Admin)** | `epu.arena@gmail.com` | `password123` |
