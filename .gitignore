@@ -12,7 +12,7 @@ npm-debug.log*
 Thumbs.db
 
 # Local AI agent skills (không thuộc source code)
-.agents/
+# .agents/
 
 # Dữ liệu nhạy cảm (mật khẩu người dùng thật)
 src/data/password_vault.json
