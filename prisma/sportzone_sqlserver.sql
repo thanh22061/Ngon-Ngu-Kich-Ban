@@ -178,6 +178,16 @@ CREATE TABLE [dbo].[bookings] (
     [end_time] VARCHAR(10) NOT NULL,
     [total_amount] DECIMAL(10, 2) NOT NULL,
     [deposit_amount] DECIMAL(10, 2) NOT NULL,
+    [subtotal_amount] DECIMAL(10, 2) NOT NULL DEFAULT 0,
+    [discount_amount] DECIMAL(10, 2) NOT NULL DEFAULT 0,
+    [paid_amount] DECIMAL(10, 2) NOT NULL DEFAULT 0,
+    [refund_amount] DECIMAL(10, 2) NOT NULL DEFAULT 0,
+    [hold_expires_at] DATETIME2 NULL,
+    [start_at] DATETIME2 NULL,
+    [confirmed_at] DATETIME2 NULL,
+    [cancelled_at] DATETIME2 NULL,
+    [cancelled_by] INT NULL,
+    [cancel_reason] NVARCHAR(500) NULL,
     [note] NVARCHAR(1000) NULL,
     [status] VARCHAR(20) NOT NULL DEFAULT 'PENDING',
     [coupon_id] INT NULL,
@@ -198,11 +208,52 @@ CREATE TABLE [dbo].[payments] (
     [amount] DECIMAL(10, 2) NOT NULL,
     [payment_method] VARCHAR(30) NOT NULL DEFAULT 'VNPAY',
     [transaction_id] VARCHAR(100) NULL,
-    [status] VARCHAR(20) NOT NULL DEFAULT 'UNPAID',
+    [payment_code] VARCHAR(50) NULL,
+    [status] VARCHAR(20) NOT NULL DEFAULT 'PENDING',
     [payment_time] DATETIME2 NULL,
+    [paid_amount] DECIMAL(10, 2) NULL,
+    [refund_amount] DECIMAL(10, 2) NULL,
+    [refunded_at] DATETIME2 NULL,
+    [confirmed_by] INT NULL,
+    [vnp_transaction_no] VARCHAR(100) NULL,
+    [vnp_response_code] VARCHAR(10) NULL,
+    [vnp_bank_code] VARCHAR(30) NULL,
+    [failure_reason] NVARCHAR(500) NULL,
+    [raw_response] NVARCHAR(MAX) NULL,
     [created_at] DATETIME2 NOT NULL DEFAULT CURRENT_TIMESTAMP,
     [updated_at] DATETIME2 NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT [FK_payments_booking] FOREIGN KEY ([booking_id]) REFERENCES [dbo].[bookings]([id]) ON DELETE CASCADE
+);
+GO
+
+-- 12b. Bảng BOOKING_SLOTS (ô 30 phút, chống trùng lịch ở mức DB)
+IF OBJECT_ID('dbo.booking_slots', 'U') IS NULL
+CREATE TABLE [dbo].[booking_slots] (
+    [id] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+    [booking_id] INT NOT NULL,
+    [court_id] INT NOT NULL,
+    [slot_date] DATE NOT NULL,
+    [slot_start] CHAR(5) NOT NULL,
+    [price] DECIMAL(10, 2) NOT NULL DEFAULT 0,
+    CONSTRAINT [UQ_booking_slots] UNIQUE ([court_id], [slot_date], [slot_start]),
+    CONSTRAINT [FK_booking_slots_booking] FOREIGN KEY ([booking_id]) REFERENCES [dbo].[bookings]([id]) ON DELETE CASCADE
+);
+GO
+
+-- 12c. Bảng PAYMENT_EVENTS (audit callback, chống xử lý lặp)
+IF OBJECT_ID('dbo.payment_events', 'U') IS NULL
+CREATE TABLE [dbo].[payment_events] (
+    [id] BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+    [payment_id] INT NOT NULL,
+    [booking_id] INT NOT NULL,
+    [source] VARCHAR(10) NOT NULL,
+    [event_key] VARCHAR(100) NOT NULL,
+    [response_code] VARCHAR(10) NULL,
+    [amount] DECIMAL(10, 2) NULL,
+    [raw] NVARCHAR(MAX) NULL,
+    [processed_at] DATETIME2 NULL,
+    [created_at] DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT [UQ_payment_events_key] UNIQUE ([event_key])
 );
 GO
 
@@ -761,21 +812,39 @@ BEGIN
   DECLARE @cBad1 INT = (SELECT TOP 1 c.id FROM dbo.courts c JOIN dbo.venues v ON v.id = c.venue_id WHERE v.slug = 'clb-cau-long-ho-tung-mau' ORDER BY c.id);
   DECLARE @cFoot1 INT = (SELECT TOP 1 c.id FROM dbo.courts c JOIN dbo.venues v ON v.id = c.venue_id WHERE v.slug = 'san-bong-mini-thanh-phat' ORDER BY c.id);
 
-  INSERT INTO dbo.bookings (booking_code, user_id, court_id, booking_date, start_time, end_time, total_amount, deposit_amount, status, note)
+  INSERT INTO dbo.bookings (booking_code, user_id, court_id, booking_date, start_time, end_time, total_amount, deposit_amount, subtotal_amount, paid_amount, hold_expires_at, start_at, status, note)
   VALUES
-  ('SZ-DEMO-001', @cust1, @cEpu1, CAST(DATEADD(DAY, -2, GETDATE()) AS DATE), '18:00', '20:00', 396000, 118800, 'COMPLETED', N'Thuê thêm 4 vợt Pickleball Carbon'),
-  ('SZ-DEMO-002', @cust1, @cBad1, CAST(DATEADD(DAY, 1, GETDATE()) AS DATE),  '19:00', '21:00', 320000, 96000,  'CONFIRMED', N'Đặt sân giao lưu CLB sinh viên EPU'),
-  ('SZ-DEMO-003', @cust2, @cFoot1, CAST(DATEADD(DAY, 2, GETDATE()) AS DATE), '17:00', '19:00', 750000, 225000, 'CONFIRMED', N'Đá giải nội bộ công ty');
+  ('SZ-DEMO-001', @cust1, @cEpu1, CAST(DATEADD(DAY, -2, GETDATE()) AS DATE), '18:00', '20:00', 396000, 118800, 396000, 396000, DATEADD(MINUTE, 15, GETDATE()), DATEADD(MINUTE, -420, CONVERT(DATETIME2, CONCAT(CONVERT(VARCHAR(10), DATEADD(DAY, -2, GETDATE()), 120), 'T18:00:00'))), 'CONFIRMED', N'Thuê thêm 4 vợt Pickleball Carbon'),
+  ('SZ-DEMO-002', @cust1, @cBad1, CAST(DATEADD(DAY, 1, GETDATE()) AS DATE),  '19:00', '21:00', 320000, 96000, 320000, 320000, DATEADD(MINUTE, 15, GETDATE()), DATEADD(MINUTE, -420, CONVERT(DATETIME2, CONCAT(CONVERT(VARCHAR(10), DATEADD(DAY, 1, GETDATE()), 120), 'T19:00:00'))), 'CONFIRMED', N'Đặt sân giao lưu CLB sinh viên EPU'),
+  ('SZ-DEMO-003', @cust2, @cFoot1, CAST(DATEADD(DAY, 2, GETDATE()) AS DATE), '17:00', '19:00', 750000, 225000, 750000, 750000, DATEADD(MINUTE, 15, GETDATE()), DATEADD(MINUTE, -420, CONVERT(DATETIME2, CONCAT(CONVERT(VARCHAR(10), DATEADD(DAY, 2, GETDATE()), 120), 'T17:00:00'))), 'CONFIRMED', N'Đá giải nội bộ công ty');
 
   DECLARE @b1 INT = (SELECT id FROM dbo.bookings WHERE booking_code = 'SZ-DEMO-001');
   DECLARE @b2 INT = (SELECT id FROM dbo.bookings WHERE booking_code = 'SZ-DEMO-002');
   DECLARE @b3 INT = (SELECT id FROM dbo.bookings WHERE booking_code = 'SZ-DEMO-003');
 
-  INSERT INTO dbo.payments (booking_id, transaction_id, payment_method, amount, status, payment_time)
+  INSERT INTO dbo.payments (booking_id, transaction_id, payment_method, payment_code, amount, paid_amount, status, payment_time)
   VALUES
-  (@b1, 'VNP-DEMO-001', 'VNPAY', 396000, 'SUCCESS', DATEADD(DAY, -2, GETDATE())),
-  (@b2, 'VNP-DEMO-002', 'VNPAY', 320000, 'SUCCESS', GETDATE()),
-  (@b3, 'VNP-DEMO-003', 'VNPAY', 750000, 'SUCCESS', GETDATE());
+  (@b1, 'VNP-DEMO-001', 'VNPAY', CONCAT('SZ', @b1, '-1'), 396000, 396000, 'PAID', DATEADD(DAY, -2, GETDATE())),
+  (@b2, 'VNP-DEMO-002', 'VNPAY', CONCAT('SZ', @b2, '-1'), 320000, 320000, 'PAID', GETDATE()),
+  (@b3, 'VNP-DEMO-003', 'VNPAY', CONCAT('SZ', @b3, '-1'), 750000, 750000, 'PAID', GETDATE());
+
+  ;WITH demo_slots AS (
+    SELECT @b1 AS booking_id, @cEpu1 AS court_id, CAST(DATEADD(DAY, -2, GETDATE()) AS DATE) AS slot_date, CAST('18:00' AS time) AS slot_t, CAST('20:00' AS time) AS end_t
+    UNION ALL SELECT @b2, @cBad1, CAST(DATEADD(DAY, 1, GETDATE()) AS DATE), '19:00', '21:00'
+    UNION ALL SELECT @b3, @cFoot1, CAST(DATEADD(DAY, 2, GETDATE()) AS DATE), '17:00', '19:00'
+  ),
+  expanded AS (
+    SELECT booking_id, court_id, slot_date, slot_t, end_t FROM demo_slots
+    UNION ALL
+    SELECT booking_id, court_id, slot_date, DATEADD(MINUTE, 30, slot_t), end_t
+    FROM expanded WHERE DATEADD(MINUTE, 30, slot_t) < end_t
+  )
+  INSERT INTO dbo.booking_slots (booking_id, court_id, slot_date, slot_start, price)
+  SELECT e.booking_id, e.court_id, e.slot_date, CONVERT(CHAR(5), e.slot_t, 108),
+         ISNULL((SELECT TOP 1 pr.price FROM dbo.price_rules pr WHERE pr.court_id = e.court_id AND CONVERT(CHAR(5), e.slot_t, 108) >= pr.start_time AND CONVERT(CHAR(5), e.slot_t, 108) < pr.end_time ORDER BY pr.start_time DESC), 0)
+  FROM expanded e
+  WHERE NOT EXISTS (SELECT 1 FROM dbo.booking_slots s WHERE s.court_id = e.court_id AND s.slot_date = e.slot_date AND s.slot_start = CONVERT(CHAR(5), e.slot_t, 108))
+  OPTION (MAXRECURSION 100);
 
   INSERT INTO dbo.reviews (booking_id, user_id, court_id, rating, comment, reply, reply_at)
   VALUES

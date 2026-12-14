@@ -10,6 +10,7 @@ const {
   updateVenueStatus,
   listAllBookings,
 } = require('../controllers/admin.controller');
+const { expireStale } = require('../controllers/booking.controller');
 const authenticate = require('../middleware/auth.middleware');
 const authorize = require('../middleware/role.middleware');
 const { ROLES } = require('../config/roles');
@@ -24,6 +25,7 @@ router.patch('/users/:id/status', updateUserStatus);
 router.get('/venues', listAllVenues);
 router.patch('/venues/:id/status', updateVenueStatus);
 router.get('/bookings', listAllBookings);
+router.post('/bookings/expire', expireStale);
 
 module.exports = router;
 

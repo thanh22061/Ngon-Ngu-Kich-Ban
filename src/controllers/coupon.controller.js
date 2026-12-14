@@ -1,6 +1,7 @@
 const prisma = require('../config/db');
 const ApiError = require('../utils/apiError');
 const ApiResponse = require('../utils/apiResponse');
+const bookingService = require('../services/bookingService');
 
 /**
  * GET /api/v1/coupons
@@ -21,53 +22,38 @@ async function list(req, res, next) {
 
 /**
  * POST /api/v1/coupons/apply
- * Kiểm tra và tính số tiền giảm của mã giảm giá cho một đơn hàng
+ * Tính giảm giá trên giá server tự tính từ khung giờ; KHÔNG nhận orderAmount từ client.
  */
 async function applyCoupon(req, res, next) {
   try {
-    const { code, orderAmount } = req.body;
+    const { code, courtId, bookingDate, startTime, endTime } = req.body || {};
 
     if (!code) {
       return next(ApiError.badRequest('Vui lòng nhập mã giảm giá'));
     }
-
-    const coupon = await prisma.coupon.findUnique({
-      where: { code: code.trim().toUpperCase() },
-    });
-
-    if (!coupon || !coupon.isActive) {
-      return next(ApiError.notFound('Mã giảm giá không tồn tại hoặc đã ngừng kích hoạt'));
-    }
-
-    const now = new Date();
-    if (now < coupon.validFrom || now > coupon.validUntil) {
-      return next(ApiError.badRequest('Mã giảm giá đã hết hạn sử dụng'));
-    }
-
-    if (coupon.usedCount >= coupon.usageLimit) {
-      return next(ApiError.badRequest('Mã giảm giá đã hết lượt sử dụng'));
-    }
-
-    const amount = Number(orderAmount || 0);
-    if (coupon.minOrderAmount && amount < Number(coupon.minOrderAmount)) {
+    if (!courtId || !bookingDate || !startTime || !endTime) {
       return next(
         ApiError.badRequest(
-          `Đơn đặt sân cần tối thiểu ${Number(coupon.minOrderAmount).toLocaleString()}đ để áp dụng mã này`
+          'Vui lòng gửi kèm sân, ngày và khung giờ để server tính giá trị đơn trước khi áp mã'
         )
       );
     }
 
-    let discountAmount = (amount * coupon.discountPercent) / 100;
-    if (coupon.maxDiscount && discountAmount > Number(coupon.maxDiscount)) {
-      discountAmount = Number(coupon.maxDiscount);
-    }
+    const quote = await bookingService.getQuote({
+      courtId,
+      bookingDate,
+      startTime,
+      endTime,
+      couponCode: code,
+    });
 
     return ApiResponse.success(
       res,
       {
-        coupon,
-        discountAmount,
-        finalAmount: Math.max(0, amount - discountAmount),
+        coupon: quote.coupon,
+        subtotal: quote.subtotal,
+        discountAmount: quote.discountAmount,
+        finalAmount: quote.totalAmount,
       },
       'Áp dụng mã giảm giá thành công'
     );

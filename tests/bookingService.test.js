@@ -1,0 +1,248 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const bookingService = require('../src/services/bookingService');
+const policy = require('../shared/paymentPolicy');
+const { createFakeDb, createFakeHelpers } = require('./helpers/fakeDb');
+
+const NOW = new Date('2026-12-13T10:00:00+07:00');
+const DATE = '2027-01-15';
+
+function seed() {
+  return {
+    venues: [
+      {
+        id: 1,
+        name: 'EPU Arena',
+        openTime: '05:30',
+        closeTime: '23:30',
+        status: 'APPROVED',
+        ownerId: 99,
+      },
+    ],
+    courts: [{ id: 1, name: 'Sân 1', venueId: 1, status: 'ACTIVE' }],
+    price_rules: [
+      { id: 1, courtId: 1, startTime: '05:30', endTime: '17:00', price: 150000, isPeak: false, dayOfWeek: null },
+      { id: 2, courtId: 1, startTime: '17:00', endTime: '23:30', price: 220000, isPeak: true, dayOfWeek: null },
+    ],
+    roles: [
+      { id: 1, name: 'ADMIN' },
+      { id: 2, name: 'CUSTOMER' },
+    ],
+    users: [
+      { id: 1, fullName: 'Khách', email: 'khach@example.com', roleId: 2, status: 'ACTIVE' },
+      { id: 99, fullName: 'Admin', email: 'admin@example.com', roleId: 1, status: 'ACTIVE' },
+    ],
+    coupons: [
+      {
+        id: 1,
+        code: 'CHAOBANMOI',
+        discountPercent: 10,
+        maxDiscount: 50000,
+        minOrderAmount: 100000,
+        validFrom: '2026-01-01T00:00:00+07:00',
+        validUntil: '2027-12-31T23:59:59+07:00',
+        usageLimit: 500,
+        usedCount: 0,
+        isActive: true,
+      },
+    ],
+    bookings: [],
+    booking_slots: [],
+    payments: [],
+    payment_events: [],
+    notifications: [],
+  };
+}
+
+function context(seedData, now = NOW) {
+  const db = createFakeDb(seedData || seed());
+  const helpers = createFakeHelpers(db);
+  const sent = [];
+  const adminSent = [];
+  return {
+    db,
+    helpers,
+    sent,
+    adminSent,
+    deps: {
+      prisma: db,
+      helpers,
+      now,
+      notify: async (userId, type, params) => sent.push({ userId, type, params }),
+      notifyAdmins: async (type, params) => adminSent.push({ type, params }),
+    },
+  };
+}
+
+async function createPaidBooking(ctx, { startOffsetMs, paidAmount = 396000, userId = 1 }) {
+  const result = await bookingService.createBooking(
+    { userId, courtId: 1, bookingDate: DATE, startTime: '19:00', endTime: '20:00' },
+    ctx.deps
+  );
+  const booking = ctx.db.tables.bookings.find((b) => b.id === result.booking.id);
+  const payment = ctx.db.tables.payments.find((p) => p.bookingId === booking.id);
+  booking.status = policy.BOOKING_STATUS.CONFIRMED;
+  booking.startAt = new Date(NOW.getTime() + startOffsetMs).toISOString();
+  payment.status = policy.PAYMENT_STATUS.PAID;
+  payment.paidAmount = paidAmount;
+  return { booking, payment };
+}
+
+test('quote tính đúng 19:00-21:00 = 440.000 và bỏ qua tiền client gửi', async () => {
+  const { deps } = context();
+  const quote = await bookingService.getQuote(
+    {
+      courtId: 1,
+      bookingDate: DATE,
+      startTime: '19:00',
+      endTime: '21:00',
+      totalAmount: 1,
+      discountAmount: 999999,
+    },
+    deps
+  );
+  assert.equal(quote.subtotal, 440000);
+  assert.equal(quote.totalAmount, 440000);
+  assert.equal(quote.slots.length, 4);
+  assert.equal(quote.holdMinutes, policy.HOLD_MINUTES);
+});
+
+test('quote tính đúng 17:30-19:00 = 330.000 (không bỏ phút)', async () => {
+  const { deps } = context();
+  const quote = await bookingService.getQuote(
+    { courtId: 1, bookingDate: DATE, startTime: '17:30', endTime: '19:00' },
+    deps
+  );
+  assert.equal(quote.subtotal, 330000);
+});
+
+test('quote áp mã CHAOBANMOI giảm đúng 10% trên giá server', async () => {
+  const { deps } = context();
+  const quote = await bookingService.getQuote(
+    {
+      courtId: 1,
+      bookingDate: DATE,
+      startTime: '19:00',
+      endTime: '21:00',
+      couponCode: 'CHAOBANMOI',
+    },
+    deps
+  );
+  assert.equal(quote.subtotal, 440000);
+  assert.equal(quote.discountAmount, 44000);
+  assert.equal(quote.totalAmount, 396000);
+});
+
+test('tạo booking sinh slot 30 phút, payment PENDING và giữ chỗ 15 phút', async () => {
+  const { db, deps } = context();
+  const result = await bookingService.createBooking(
+    {
+      userId: 1,
+      courtId: 1,
+      bookingDate: DATE,
+      startTime: '19:00',
+      endTime: '21:00',
+      paymentMethod: 'VIETQR',
+      totalAmount: 1,
+    },
+    deps
+  );
+
+  assert.equal(result.booking.status, policy.BOOKING_STATUS.PENDING);
+  assert.equal(result.payment.amount, 440000);
+  assert.equal(result.payment.status, policy.PAYMENT_STATUS.PENDING);
+  assert.equal(db.tables.booking_slots.length, 4);
+  const holdMs = new Date(result.booking.holdExpiresAt).getTime() - NOW.getTime();
+  assert.equal(holdMs, policy.HOLD_MINUTES * 60 * 1000);
+});
+
+test('tạo booking trùng slot trả 409 và dọn sạch booking tạm', async () => {
+  const { db, deps } = context();
+  await bookingService.createBooking(
+    { userId: 1, courtId: 1, bookingDate: DATE, startTime: '19:00', endTime: '20:00' },
+    deps
+  );
+  await assert.rejects(
+    () =>
+      bookingService.createBooking(
+        { userId: 1, courtId: 1, bookingDate: DATE, startTime: '19:30', endTime: '20:30' },
+        deps
+      ),
+    (error) => error.statusCode === 409
+  );
+  assert.equal(db.tables.bookings.length, 1);
+  assert.equal(db.tables.payments.length, 1);
+  assert.equal(db.tables.booking_slots.length, 2);
+});
+
+test('hủy trước đúng 2 giờ hoàn 100% số đã trả', async () => {
+  const ctx = context();
+  const { booking, payment } = await createPaidBooking(ctx, { startOffsetMs: 2 * 60 * 60 * 1000 });
+
+  const result = await bookingService.cancelBooking(booking.id, { id: 1, role: 'CUSTOMER' }, null, ctx.deps);
+
+  assert.equal(result.booking.status, policy.BOOKING_STATUS.CANCELLED);
+  assert.equal(result.refund.eligible, true);
+  assert.equal(result.refund.refundAmount, 396000);
+  const updatedPayment = ctx.db.tables.payments.find((p) => p.id === payment.id);
+  assert.equal(updatedPayment.status, policy.PAYMENT_STATUS.REFUND_PENDING);
+  assert.equal(updatedPayment.refundAmount, 396000);
+  assert.equal(ctx.db.tables.booking_slots.length, 0);
+});
+
+test('hủy trước 1 giờ 59 phút không hoàn tiền', async () => {
+  const ctx = context();
+  const { payment } = await createPaidBooking(ctx, { startOffsetMs: 119 * 60 * 1000 });
+
+  const result = await bookingService.cancelBooking(payment.bookingId, { id: 1, role: 'CUSTOMER' }, null, ctx.deps);
+  assert.equal(result.refund.eligible, false);
+  assert.equal(result.refund.refundAmount, 0);
+  assert.equal(
+    ctx.db.tables.payments.find((p) => p.id === payment.id).status,
+    policy.PAYMENT_STATUS.PAID
+  );
+});
+
+test('hủy đơn đã hủy trả 409', async () => {
+  const ctx = context();
+  const { booking } = await createPaidBooking(ctx, { startOffsetMs: 3 * 60 * 60 * 1000 });
+  booking.status = policy.BOOKING_STATUS.CANCELLED;
+  await assert.rejects(
+    () => bookingService.cancelBooking(booking.id, { id: 1, role: 'CUSTOMER' }, null, ctx.deps),
+    (error) => error.statusCode === 409
+  );
+});
+
+test('khách khác chủ đơn không được hủy', async () => {
+  const ctx = context();
+  const { booking } = await createPaidBooking(ctx, { startOffsetMs: 3 * 60 * 60 * 1000 });
+  await assert.rejects(
+    () => bookingService.cancelBooking(booking.id, { id: 2, role: 'CUSTOMER' }, null, ctx.deps),
+    (error) => error.statusCode === 403
+  );
+});
+
+test('quét hết hạn chỉ hủy booking quá hạn và chạy lặp an toàn', async () => {
+  const { db, deps } = context();
+  await bookingService.createBooking(
+    { userId: 1, courtId: 1, bookingDate: DATE, startTime: '19:00', endTime: '20:00' },
+    deps
+  );
+  const active = await bookingService.createBooking(
+    { userId: 1, courtId: 1, bookingDate: DATE, startTime: '20:00', endTime: '21:00' },
+    deps
+  );
+  db.tables.bookings[0].holdExpiresAt = new Date(NOW.getTime() - 60 * 1000).toISOString();
+  active.booking.holdExpiresAt = new Date(NOW.getTime() + 60 * 60 * 1000).toISOString();
+  db.tables.bookings.find((b) => b.id === active.booking.id).holdExpiresAt =
+    active.booking.holdExpiresAt;
+
+  const first = await bookingService.expireStaleBookings(deps);
+  const second = await bookingService.expireStaleBookings(deps);
+  assert.equal(first, 1);
+  assert.equal(second, 0);
+  assert.equal(db.tables.bookings[0].status, policy.BOOKING_STATUS.EXPIRED);
+  assert.equal(db.tables.payments[0].status, policy.PAYMENT_STATUS.FAILED);
+  assert.equal(db.tables.booking_slots.length, 2);
+});

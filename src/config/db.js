@@ -135,8 +135,18 @@ const COLUMN_MAPS = {
     bookingDate: 'booking_date',
     startTime: 'start_time',
     endTime: 'end_time',
+    startAt: 'start_at',
     totalAmount: 'total_amount',
+    subtotalAmount: 'subtotal_amount',
+    discountAmount: 'discount_amount',
     depositAmount: 'deposit_amount',
+    paidAmount: 'paid_amount',
+    refundAmount: 'refund_amount',
+    holdExpiresAt: 'hold_expires_at',
+    confirmedAt: 'confirmed_at',
+    cancelledAt: 'cancelled_at',
+    cancelledBy: 'cancelled_by',
+    cancelReason: 'cancel_reason',
     note: 'note',
     status: 'status',
     couponId: 'coupon_id',
@@ -151,8 +161,38 @@ const COLUMN_MAPS = {
     transactionId: 'transaction_id',
     status: 'status',
     paymentTime: 'payment_time',
+    paymentCode: 'payment_code',
+    paidAmount: 'paid_amount',
+    refundAmount: 'refund_amount',
+    refundedAt: 'refunded_at',
+    confirmedBy: 'confirmed_by',
+    vnpTransactionNo: 'vnp_transaction_no',
+    vnpResponseCode: 'vnp_response_code',
+    vnpBankCode: 'vnp_bank_code',
+    failureReason: 'failure_reason',
+    rawResponse: 'raw_response',
     createdAt: 'created_at',
     updatedAt: 'updated_at',
+  },
+  booking_slots: {
+    id: 'id',
+    bookingId: 'booking_id',
+    courtId: 'court_id',
+    slotDate: 'slot_date',
+    slotStart: 'slot_start',
+    price: 'price',
+  },
+  payment_events: {
+    id: 'id',
+    paymentId: 'payment_id',
+    bookingId: 'booking_id',
+    source: 'source',
+    eventKey: 'event_key',
+    responseCode: 'response_code',
+    amount: 'amount',
+    raw: 'raw',
+    processedAt: 'processed_at',
+    createdAt: 'created_at',
   },
   reviews: {
     id: 'id',
@@ -371,7 +411,7 @@ class SqlServerBridge {
 
       const val = doc[key];
 
-      if (key === 'bookingDate' && cond instanceof Date) {
+      if ((key === 'bookingDate' || key === 'slotDate') && cond instanceof Date) {
         if (String(val).slice(0, 10) !== cond.toISOString().slice(0, 10)) return false;
         continue;
       }
@@ -492,6 +532,9 @@ class SqlServerBridge {
         }
         if (include.payment) {
           res.payment = (this.tables.payments || []).find((p) => p.bookingId === res.id) || null;
+        }
+        if (include.slots) {
+          res.slots = (this.tables.booking_slots || []).filter((s) => s.bookingId === res.id);
         }
         if (include.review) {
           res.review = (this.tables.reviews || []).find((r) => r.bookingId === res.id) || null;
@@ -746,7 +789,9 @@ class SqlServerBridge {
     this.courtImage = this.createModelDelegate('court_images');
     this.priceRule = this.createModelDelegate('price_rules');
     this.booking = this.createModelDelegate('bookings');
+    this.bookingSlot = this.createModelDelegate('booking_slots');
     this.payment = this.createModelDelegate('payments');
+    this.paymentEvent = this.createModelDelegate('payment_events');
     this.review = this.createModelDelegate('reviews');
     this.coupon = this.createModelDelegate('coupons');
     this.notification = this.createModelDelegate('notifications');
@@ -754,5 +799,11 @@ class SqlServerBridge {
 }
 
 const sqlServerDb = new SqlServerBridge();
+
+// Cho phép các helper/service dùng chung cơ chế chạy T-SQL và ánh xạ cột.
+sqlServerDb.executeRaw = runTSQL;
+sqlServerDb.sqlLiteral = sqlLiteral;
+sqlServerDb.COLUMN_MAPS = COLUMN_MAPS;
+sqlServerDb.runTSQL = runTSQL;
 
 module.exports = sqlServerDb;

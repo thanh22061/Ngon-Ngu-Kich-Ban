@@ -9737,30 +9737,40 @@ const INITIAL_FALLBACK_STATE = {
       bookingCode: 'SZ-20261105-8821',
       userId: 4,
       courtId: 1,
-      bookingDate: new Date().toISOString().slice(0, 10),
+      bookingDate: new Date(Date.now() - 86400000).toISOString().slice(0, 10),
       startTime: '18:00',
       endTime: '20:00',
+      startAt: new Date(Date.now() - 86400000 + 18 * 3600000).toISOString(),
+      subtotalAmount: 440000,
+      discountAmount: 0,
       totalAmount: 440000,
-      depositAmount: 132000,
+      paidAmount: 440000,
+      refundAmount: 0,
       note: 'Chuẩn bị giúp mình 4 vợt thuê tại sân',
-      status: 'COMPLETED',
-      createdAt: new Date(Date.now() - 86400000).toISOString(),
-      payment: { id: 1, bookingId: 101, amount: 440000, paymentMethod: 'VNPAY', transactionId: 'VNP-1482910', status: 'PAID', paymentTime: new Date().toISOString() },
+      status: 'CONFIRMED',
+      holdExpiresAt: null,
+      createdAt: new Date(Date.now() - 2 * 86400000).toISOString(),
+      payment: { id: 1, bookingId: 101, amount: 440000, paidAmount: 440000, paymentMethod: 'VNPAY', transactionId: 'VNP-1482910', status: 'PAID', paidAt: new Date(Date.now() - 86400000).toISOString() },
     },
     {
       id: 102,
       bookingCode: 'SZ-20261106-3910',
       userId: 4,
       courtId: 1,
-      bookingDate: new Date().toISOString().slice(0, 10),
+      bookingDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
       startTime: '20:00',
       endTime: '21:00',
+      startAt: new Date(Date.now() + 86400000 + 20 * 3600000).toISOString(),
+      subtotalAmount: 220000,
+      discountAmount: 0,
       totalAmount: 220000,
-      depositAmount: 66000,
+      paidAmount: 0,
+      refundAmount: 0,
       note: 'Đặt lịch giao lưu câu lạc bộ',
       status: 'PENDING',
+      holdExpiresAt: new Date(Date.now() + 15 * 60000).toISOString(),
       createdAt: new Date().toISOString(),
-      payment: { id: 2, bookingId: 102, amount: 220000, paymentMethod: 'VNPAY', transactionId: null, status: 'UNPAID' },
+      payment: { id: 2, bookingId: 102, amount: 220000, paidAmount: 0, paymentMethod: 'VIETQR', transactionId: null, status: 'PENDING' },
     },
   ],
   reviews: [
@@ -10105,6 +10115,76 @@ function hydrateBooking(db, b) {
   };
 }
 
+/**
+ * Hết hạn giữ chỗ trong chế độ demo — dùng đúng ngưỡng của shared/paymentPolicy.
+ */
+function expireFallbackBookings(db) {
+  const policy = window.SZPaymentPolicy;
+  let changed = false;
+  const now = Date.now();
+  db.bookings.forEach((b) => {
+    if (b.status === 'PENDING' && policy.isHoldExpired(b.holdExpiresAt, new Date(now))) {
+      b.status = 'EXPIRED';
+      if (b.payment && b.payment.status === 'PENDING') {
+        b.payment.status = 'FAILED';
+      }
+      changed = true;
+    }
+  });
+  return changed;
+}
+
+/**
+ * Báo giá bằng shared/pricing — mock không được tự viết lại công thức giá.
+ */
+function buildFallbackQuote(db, body) {
+  const pricing = window.SZPricing;
+  const policy = window.SZPaymentPolicy;
+  const court = db.courts.find((c) => Number(c.id) === Number(body.courtId));
+  if (!court) throw new Error('Không tìm thấy sân con');
+  const venue = db.venues.find((v) => Number(v.id) === Number(court.venueId)) || {};
+  const bookingDate = String(body.bookingDate || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(bookingDate)) {
+    throw new Error('Ngày đặt sân không hợp lệ');
+  }
+  const dayOfWeek = policy.getGmt7DayOfWeek(bookingDate);
+  const priced = pricing.calculatePrice({
+    priceRules: court.priceRules || [],
+    startTime: body.startTime,
+    endTime: body.endTime,
+    dayOfWeek,
+    openTime: venue.openTime,
+    closeTime: venue.closeTime,
+  });
+
+  let discountAmount = 0;
+  let coupon = null;
+  if (body.couponCode) {
+    const code = String(body.couponCode).trim().toUpperCase();
+    coupon = db.coupons.find((c) => String(c.code).toUpperCase() === code && c.isActive) || null;
+    if (!coupon) throw new Error('Mã giảm giá không tồn tại hoặc đã hết hạn');
+    const discount = pricing.calculateCouponDiscount({ coupon, subtotal: priced.subtotal });
+    discountAmount = discount.discountAmount;
+  }
+
+  return {
+    courtId: court.id,
+    courtName: court.name,
+    venueId: venue.id,
+    venueName: venue.name,
+    bookingDate,
+    startTime: body.startTime,
+    endTime: body.endTime,
+    slots: priced.slots,
+    durationMinutes: priced.durationMinutes,
+    subtotal: priced.subtotal,
+    discountAmount,
+    totalAmount: Math.max(0, priced.subtotal - discountAmount),
+    couponCode: coupon ? coupon.code : null,
+    holdMinutes: policy.HOLD_MINUTES,
+  };
+}
+
 const api = {
   isFallbackMode: false,
 
@@ -10205,6 +10285,9 @@ const api = {
     const body = options.body ? JSON.parse(options.body) : {};
     const db = getFallbackDB();
     const currentUser = this.getCurrentUser();
+    if (expireFallbackBookings(db)) {
+      saveFallbackDB(db);
+    }
 
     const [cleanPath, queryString] = path.split('?');
     const params = new URLSearchParams(queryString || '');
@@ -10488,36 +10571,35 @@ const api = {
       const venue = db.venues.find((v) => v.id === venueId);
       if (!venue) throw new Error('Không tìm thấy cụm sân');
 
-      const openHour = parseInt((venue.openTime || '06:00').split(':')[0], 10);
-      const closeHour = parseInt((venue.closeTime || '23:00').split(':')[0], 10);
+      const openTime = venue.openTime || '06:00';
+      const closeTime = venue.closeTime || '23:00';
       const courts = db.courts.filter((c) => c.venueId === venueId && c.status === 'ACTIVE');
+      const pricing = window.SZPricing;
+      const policy = window.SZPaymentPolicy;
+      const dayOfWeek = policy.getGmt7DayOfWeek(dateStr);
 
       const courtsAvailability = courts.map((court) => {
         const courtBookings = db.bookings.filter(
           (b) =>
             b.courtId === court.id &&
-            b.bookingDate.slice(0, 10) === dateStr &&
-            !['CANCELLED', 'REJECTED'].includes(b.status)
+            String(b.bookingDate).slice(0, 10) === dateStr &&
+            ['PENDING', 'CONFIRMED'].includes(b.status)
         );
-        const slots = [];
-        for (let h = openHour; h < closeHour; h++) {
-          const slotStart = `${String(h).padStart(2, '0')}:00`;
-          const slotEnd = `${String(h + 1).padStart(2, '0')}:00`;
+        const slots = pricing.buildSlots(openTime, closeTime, pricing.SLOT_MINUTES).map((slot) => {
           const bookedItem = courtBookings.find(
-            (b) => slotStart < b.endTime && slotEnd > b.startTime
+            (b) => slot.startTime < b.endTime && slot.endTime > b.startTime
           );
-          const rule = (court.priceRules || []).find(
-            (r) => slotStart >= r.startTime && slotStart < r.endTime
-          );
-          slots.push({
-            startTime: slotStart,
-            endTime: slotEnd,
-            price: rule ? Number(rule.price) : 150000,
-            isPeak: rule ? Boolean(rule.isPeak) : false,
+          const priced = pricing.getSlotPrice(court.priceRules || [], slot.startTime, dayOfWeek);
+          return {
+            startTime: slot.startTime,
+            endTime: slot.endTime,
+            price: priced ? priced.price : null,
+            hourlyPrice: priced ? priced.hourlyPrice : null,
+            isPeak: priced ? priced.isPeak : false,
             isBooked: Boolean(bookedItem),
             bookingStatus: bookedItem ? bookedItem.status : null,
-          });
-        }
+          };
+        });
         return {
           courtId: court.id,
           courtName: court.name,
@@ -10531,8 +10613,10 @@ const api = {
         venueId: venue.id,
         venueName: venue.name,
         date: dateStr,
-        openTime: venue.openTime,
-        closeTime: venue.closeTime,
+        openTime,
+        closeTime,
+        slotMinutes: pricing.SLOT_MINUTES,
+        holdMinutes: policy.HOLD_MINUTES,
         courts: courtsAvailability,
       };
     }
@@ -10611,102 +10695,96 @@ const api = {
       return null;
     }
 
-    // 5. COUPONS
+    // 5. COUPONS (dùng shared/pricing, không tự tính giảm giá)
     if (cleanPath === '/coupons' && method === 'GET') {
       return { coupons: db.coupons.filter((c) => c.isActive) };
     }
 
     if (cleanPath === '/coupons/apply' && method === 'POST') {
-      const coupon = db.coupons.find(
-        (c) => c.code === (body.code || '').trim().toUpperCase() && c.isActive
-      );
-      if (!coupon) throw new Error('Mã giảm giá không tồn tại hoặc đã hết hạn');
-      const amount = Number(body.orderAmount || 0);
-      if (coupon.minOrderAmount && amount < coupon.minOrderAmount) {
-        throw new Error(`Đơn hàng tối thiểu ${coupon.minOrderAmount.toLocaleString()}đ để áp dụng mã này`);
-      }
-      let discountAmount = (amount * coupon.discountPercent) / 100;
-      if (coupon.maxDiscount && discountAmount > coupon.maxDiscount) {
-        discountAmount = coupon.maxDiscount;
-      }
-      return { coupon, discountAmount, finalAmount: Math.max(0, amount - discountAmount) };
+      const range = body.startTime && body.endTime
+        ? { startTime: body.startTime, endTime: body.endTime }
+        : null;
+      if (!range) throw new Error('Cần chọn khung giờ sân trước khi áp mã');
+      const quote = buildFallbackQuote(db, { ...body, couponCode: body.code });
+      return {
+        coupon: db.coupons.find((c) => c.code === quote.couponCode) || null,
+        discountAmount: quote.discountAmount,
+        finalAmount: quote.totalAmount,
+        quote,
+      };
     }
 
     // 6. BOOKINGS
-    if (cleanPath === '/bookings' && method === 'POST') {
-      const courtId = parseInt(body.courtId);
-      const court = db.courts.find((c) => c.id === courtId);
-      if (!court) throw new Error('Không tìm thấy sân con');
+    if (cleanPath === '/bookings/quote' && method === 'POST') {
+      return { quote: buildFallbackQuote(db, body) };
+    }
 
-      // Kiểm tra chống trùng lịch (Anti-overbooking)
+    if (cleanPath === '/bookings' && method === 'POST') {
+      const quote = buildFallbackQuote(db, body);
+
+      // Chống trùng lịch: đơn PENDING (còn hạn giữ chỗ) hoặc CONFIRMED đều chiếm slot
       const conflict = db.bookings.find(
         (b) =>
-          b.courtId === courtId &&
-          b.bookingDate.slice(0, 10) === body.bookingDate.slice(0, 10) &&
-          !['CANCELLED', 'REJECTED'].includes(b.status) &&
-          body.startTime < b.endTime &&
-          body.endTime > b.startTime
+          Number(b.courtId) === Number(quote.courtId) &&
+          String(b.bookingDate).slice(0, 10) === quote.bookingDate &&
+          ['PENDING', 'CONFIRMED'].includes(b.status) &&
+          quote.startTime < b.endTime &&
+          quote.endTime > b.startTime
       );
       if (conflict) {
         throw new Error('Khung giờ bạn chọn vừa có người đặt trước! Vui lòng chọn khung giờ khác.');
       }
 
-      const [h1] = body.startTime.split(':').map(Number);
-      const [h2] = body.endTime.split(':').map(Number);
-      let totalAmount = 0;
-      for (let h = h1; h < h2; h++) {
-        const slotStart = `${String(h).padStart(2, '0')}:00`;
-        const rule = (court.priceRules || []).find(
-          (r) => slotStart >= r.startTime && slotStart < r.endTime
-        );
-        const slotPrice = rule ? Number(rule.price) : 150000;
-        totalAmount += slotPrice;
-      }
-
-      if (body.couponCode) {
-        const coupon = db.coupons.find(
-          (c) => c.code === body.couponCode.trim().toUpperCase() && c.isActive
-        );
-        if (coupon) {
-          let disc = (totalAmount * coupon.discountPercent) / 100;
-          if (coupon.maxDiscount && disc > coupon.maxDiscount) disc = coupon.maxDiscount;
-          totalAmount -= disc;
-        }
-      }
-
+      const policy = window.SZPaymentPolicy;
+      const now = new Date();
+      const startAt = policy.toGmt7Instant(quote.bookingDate, quote.startTime);
       const newBooking = {
         id: Date.now(),
-        bookingCode: `SZ-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`,
+        bookingCode: `SZ-${quote.bookingDate.replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`,
         userId: currentUser.id,
-        courtId,
-        bookingDate: body.bookingDate,
-        startTime: body.startTime,
-        endTime: body.endTime,
-        totalAmount,
-        depositAmount: Math.round(totalAmount * 0.3),
+        courtId: quote.courtId,
+        bookingDate: quote.bookingDate,
+        startTime: quote.startTime,
+        endTime: quote.endTime,
+        startAt: startAt ? startAt.toISOString() : null,
+        subtotalAmount: quote.subtotal,
+        discountAmount: quote.discountAmount,
+        totalAmount: quote.totalAmount,
+        paidAmount: 0,
+        refundAmount: 0,
+        couponCode: quote.couponCode,
         note: body.note || '',
-        status: 'PENDING',
-        createdAt: new Date().toISOString(),
+        status: policy.BOOKING_STATUS.PENDING,
+        holdExpiresAt: new Date(now.getTime() + policy.HOLD_MINUTES * 60000).toISOString(),
+        createdAt: now.toISOString(),
+        slots: quote.slots,
         payment: {
           id: Date.now() + 1,
-          amount: totalAmount,
-          paymentMethod: body.paymentMethod || 'VNPAY',
-          status: 'UNPAID',
+          amount: quote.totalAmount,
+          paymentMethod: policy.isValidPaymentMethod(body.paymentMethod)
+            ? body.paymentMethod
+            : policy.PAYMENT_METHOD.VIETQR,
+          status: policy.PAYMENT_STATUS.PENDING,
         },
       };
+
+      if (quote.couponCode) {
+        const coupon = db.coupons.find((c) => c.code === quote.couponCode);
+        if (coupon) coupon.usedCount = Number(coupon.usedCount || 0) + 1;
+      }
 
       db.bookings.unshift(newBooking);
       db.notifications.unshift({
         id: Date.now() + 2,
         userId: currentUser.id,
         title: 'Đặt sân thành công',
-        message: `Đơn ${newBooking.bookingCode} (${court.name}) khung giờ ${body.startTime}-${body.endTime} ngày ${body.bookingDate} đã được ghi nhận.`,
+        message: `Đơn ${newBooking.bookingCode} giữ chỗ ${policy.HOLD_MINUTES} phút. Vui lòng hoàn tất thanh toán trước khi hết hạn.`,
         type: 'BOOKING',
         isRead: false,
-        createdAt: new Date().toISOString(),
+        createdAt: now.toISOString(),
       });
       saveFallbackDB(db);
-      return { booking: hydrateBooking(db, newBooking) };
+      return { booking: hydrateBooking(db, newBooking), payment: newBooking.payment };
     }
 
     if (cleanPath === '/bookings/me' && method === 'GET') {
@@ -10727,62 +10805,152 @@ const api = {
       return { bookings };
     }
 
-    if (cleanPath.match(/^\/bookings\/\d+\/cancel$/) && method === 'POST') {
+    if (cleanPath.match(/^\/bookings\/\d+$/) && method === 'GET') {
       const bookingId = parseInt(cleanPath.split('/')[2]);
-      const idx = db.bookings.findIndex((b) => b.id === bookingId);
-      if (idx === -1) throw new Error('Không tìm thấy đơn đặt sân');
-      db.bookings[idx].status = 'CANCELLED';
-      if (db.bookings[idx].payment && db.bookings[idx].payment.status === 'PAID') {
-        db.bookings[idx].payment.status = 'REFUNDED';
+      const booking = db.bookings.find((b) => Number(b.id) === bookingId);
+      if (!booking) throw new Error('Không tìm thấy đơn đặt sân');
+      if (!isAdmin(currentUser) && Number(booking.userId) !== Number(currentUser?.id)) {
+        throw new Error('Bạn không có quyền xem đơn đặt sân này');
       }
-      saveFallbackDB(db);
-      return { isEligibleForRefund: true };
+      return { booking: hydrateBooking(db, booking) };
     }
 
-    if (cleanPath.match(/^\/bookings\/\d+\/status$/) && method === 'PATCH') {
+    if (cleanPath.match(/^\/bookings\/\d+\/cancel$/) && method === 'POST') {
       const bookingId = parseInt(cleanPath.split('/')[2]);
-      const idx = db.bookings.findIndex((b) => b.id === bookingId);
-      if (idx === -1) throw new Error('Không tìm thấy đơn đặt sân');
-      db.bookings[idx].status = body.status;
-      if (body.status === 'COMPLETED' && db.bookings[idx].payment) {
-        db.bookings[idx].payment.status = 'PAID';
+      const booking = db.bookings.find((b) => Number(b.id) === bookingId);
+      if (!booking) throw new Error('Không tìm thấy đơn đặt sân');
+      const policy = window.SZPaymentPolicy;
+      if (!isAdmin(currentUser) && Number(booking.userId) !== Number(currentUser?.id)) {
+        throw new Error('Bạn chỉ có thể hủy đơn của chính mình');
+      }
+      if (!['PENDING', 'CONFIRMED'].includes(booking.status)) {
+        throw new Error('Đơn đặt sân không ở trạng thái có thể hủy');
+      }
+      const payment = booking.payment || {};
+      const paidAmount = Number(payment.paidAmount || 0);
+      const refund = policy.calculateRefund({
+        paidAmount,
+        startAt: booking.startAt,
+        now: new Date(),
+      });
+      booking.status = policy.BOOKING_STATUS.CANCELLED;
+      booking.refundAmount = refund.refundAmount;
+      booking.slots = [];
+      if (payment && payment.status === policy.PAYMENT_STATUS.PAID) {
+        if (refund.eligible) {
+          payment.status = policy.PAYMENT_STATUS.REFUND_PENDING;
+          payment.refundAmount = refund.refundAmount;
+        }
+      } else if (payment && payment.status === policy.PAYMENT_STATUS.PENDING) {
+        payment.status = policy.PAYMENT_STATUS.FAILED;
+      } else if (payment && payment.status === policy.PAYMENT_STATUS.REFUND_PENDING) {
+        payment.refundAmount = refund.refundAmount;
+      }
+      if (booking.couponCode) {
+        const coupon = db.coupons.find((c) => c.code === booking.couponCode);
+        if (coupon) coupon.usedCount = Math.max(0, Number(coupon.usedCount || 1) - 1);
       }
       saveFallbackDB(db);
-      return { booking: hydrateBooking(db, db.bookings[idx]) };
+      return { booking: hydrateBooking(db, booking), refund };
     }
 
     // 7. PAYMENTS
-    if (cleanPath.match(/^\/payments\/\d+\/pay$/) && method === 'POST') {
+    if (cleanPath.match(/^\/payments\/\d+\/vnpay$/) && method === 'POST') {
       const bookingId = parseInt(cleanPath.split('/')[2]);
-      const idx = db.bookings.findIndex((b) => b.id === bookingId);
-      if (idx === -1) throw new Error('Không tìm thấy đơn đặt sân');
-      db.bookings[idx].status = 'CONFIRMED';
-      db.bookings[idx].payment = {
-        ...(db.bookings[idx].payment || {}),
-        status: 'PAID',
-        paymentMethod: body.paymentMethod || 'VNPAY',
-        transactionId: `VNP-${Date.now()}`,
-        paymentTime: new Date().toISOString(),
+      const booking = db.bookings.find((b) => Number(b.id) === bookingId);
+      if (!booking) throw new Error('Không tìm thấy đơn đặt sân');
+      if (!isAdmin(currentUser) && Number(booking.userId) !== Number(currentUser?.id)) {
+        throw new Error('Bạn chỉ có thể thanh toán đơn của chính mình');
+      }
+      const policy = window.SZPaymentPolicy;
+      if (booking.status !== policy.BOOKING_STATUS.PENDING) {
+        throw new Error('Đơn đặt sân không còn ở trạng thái chờ thanh toán');
+      }
+      // Demo không có cổng thật: mô phỏng VNPay trả về thành công ngay.
+      booking.payment.status = policy.PAYMENT_STATUS.PAID;
+      booking.payment.paidAmount = booking.payment.amount;
+      booking.payment.paymentMethod = policy.PAYMENT_METHOD.VNPAY;
+      booking.payment.paidAt = new Date().toISOString();
+      booking.status = policy.BOOKING_STATUS.CONFIRMED;
+      booking.holdExpiresAt = null;
+      saveFallbackDB(db);
+      const code = encodeURIComponent(booking.bookingCode);
+      return {
+        bookingCode: booking.bookingCode,
+        amount: booking.payment.amount,
+        paymentUrl: `${window.location.pathname}?payment=success&code=${code}&source=vnpay`,
       };
+    }
+
+    if (cleanPath.match(/^\/payments\/\d+\/transfer-notice$/) && method === 'POST') {
+      const bookingId = parseInt(cleanPath.split('/')[2]);
+      const booking = db.bookings.find((b) => Number(b.id) === bookingId);
+      if (!booking) throw new Error('Không tìm thấy đơn đặt sân');
+      if (!isAdmin(currentUser) && Number(booking.userId) !== Number(currentUser?.id)) {
+        throw new Error('Bạn chỉ có thể báo chuyển khoản cho đơn của chính mình');
+      }
       db.notifications.unshift({
         id: Date.now(),
-        userId: db.bookings[idx].userId,
-        title: 'Thanh toán VNPay thành công',
-        message: `Đơn ${db.bookings[idx].bookingCode} đã thanh toán thành công và được xác nhận lịch sân.`,
+        userId: booking.userId,
+        title: 'Đã ghi nhận chuyển khoản',
+        message: `Đơn ${booking.bookingCode} đang chờ ADMIN đối chiếu và xác nhận thanh toán.`,
         type: 'PAYMENT',
         isRead: false,
         createdAt: new Date().toISOString(),
       });
       saveFallbackDB(db);
-      return { booking: db.bookings[idx], payment: db.bookings[idx].payment };
+      return { recorded: true };
+    }
+
+    if (cleanPath.match(/^\/payments\/\d+\/confirm$/) && method === 'POST') {
+      if (!isAdmin(currentUser)) throw new Error('Chỉ ADMIN mới được xác nhận thanh toán');
+      const bookingId = parseInt(cleanPath.split('/')[2]);
+      const booking = db.bookings.find((b) => Number(b.id) === bookingId);
+      if (!booking || !booking.payment) throw new Error('Không tìm thấy giao dịch thanh toán');
+      const policy = window.SZPaymentPolicy;
+      if (booking.payment.status !== policy.PAYMENT_STATUS.PENDING) {
+        throw new Error('Giao dịch không ở trạng thái chờ xác nhận');
+      }
+      booking.payment.status = policy.PAYMENT_STATUS.PAID;
+      booking.payment.paidAmount = booking.payment.amount;
+      booking.payment.confirmedBy = currentUser.id;
+      booking.payment.paidAt = new Date().toISOString();
+      booking.status = policy.BOOKING_STATUS.CONFIRMED;
+      booking.holdExpiresAt = null;
+      saveFallbackDB(db);
+      return { booking: hydrateBooking(db, booking), payment: booking.payment };
+    }
+
+    if (cleanPath.match(/^\/payments\/\d+\/refund\/confirm$/) && method === 'POST') {
+      if (!isAdmin(currentUser)) throw new Error('Chỉ ADMIN mới được xác nhận hoàn tiền');
+      const bookingId = parseInt(cleanPath.split('/')[2]);
+      const booking = db.bookings.find((b) => Number(b.id) === bookingId);
+      if (!booking || !booking.payment) throw new Error('Không tìm thấy giao dịch thanh toán');
+      const policy = window.SZPaymentPolicy;
+      if (booking.payment.status !== policy.PAYMENT_STATUS.REFUND_PENDING) {
+        throw new Error('Giao dịch không ở trạng thái chờ hoàn tiền');
+      }
+      booking.payment.status = policy.PAYMENT_STATUS.REFUNDED;
+      booking.payment.refundedAt = new Date().toISOString();
+      saveFallbackDB(db);
+      return { payment: booking.payment };
     }
 
     // 8. REVIEWS
     if (cleanPath === '/reviews' && method === 'POST') {
       const booking = db.bookings.find((b) => b.id === parseInt(body.bookingId));
       if (!booking) throw new Error('Không tìm thấy đơn đặt sân');
-      if (booking.status !== 'COMPLETED') {
-        throw new Error('Chỉ có thể đánh giá sau khi trận đấu đã hoàn thành (COMPLETED)');
+      const policy = window.SZPaymentPolicy;
+      const endAt = policy.toGmt7Instant(
+        String(booking.bookingDate).slice(0, 10),
+        booking.endTime
+      );
+      if (
+        booking.status !== policy.BOOKING_STATUS.CONFIRMED ||
+        !endAt ||
+        endAt.getTime() > Date.now()
+      ) {
+        throw new Error('Chỉ có thể đánh giá sau khi lịch đặt đã được xác nhận và đã chơi xong');
       }
       const newReview = {
         id: Date.now(),
@@ -10837,16 +11005,17 @@ const api = {
       const myBookings = db.bookings
         .map((b) => hydrateBooking(db, b))
         .filter((b) => myVenueIds.includes(b.court.venueId));
-      const totalRevenue = myBookings
-        .filter((b) => ['CONFIRMED', 'COMPLETED'].includes(b.status))
-        .reduce((sum, b) => sum + Number(b.totalAmount), 0);
+      const totalRevenue = myBookings.reduce(
+        (sum, b) => sum + Number(b.payment?.paidAmount || 0) - Number(b.payment?.refundAmount || 0),
+        0
+      );
 
       return {
         summary: {
           totalVenues: myVenues.length,
           totalCourts: myCourts.length,
           totalBookings: myBookings.length,
-          completedBookings: myBookings.filter((b) => b.status === 'COMPLETED').length,
+          completedBookings: myBookings.filter((b) => b.status === 'CONFIRMED').length,
           cancelledBookings: myBookings.filter((b) => b.status === 'CANCELLED').length,
           totalRevenue,
         },
@@ -10855,9 +11024,10 @@ const api = {
     }
 
     if (cleanPath === '/admin/stats' && method === 'GET') {
-      const totalRevenue = db.bookings
-        .filter((b) => ['CONFIRMED', 'COMPLETED'].includes(b.status))
-        .reduce((sum, b) => sum + Number(b.totalAmount), 0);
+      const totalRevenue = db.bookings.reduce(
+        (sum, b) => sum + Number(b.payment?.paidAmount || 0) - Number(b.payment?.refundAmount || 0),
+        0
+      );
       return {
         summary: {
           totalUsers: db.users.length,

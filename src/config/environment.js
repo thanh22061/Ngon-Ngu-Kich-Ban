@@ -19,4 +19,9 @@ module.exports = {
   SMTP_USER: process.env.SMTP_USER || '',
   SMTP_PASS: process.env.SMTP_PASS || '',
   SMTP_FROM: process.env.SMTP_FROM || 'SportZone <no-reply@sportzone.vn>',
+  VNP_TMN_CODE: process.env.VNP_TMN_CODE || '',
+  VNP_HASH_SECRET: process.env.VNP_HASH_SECRET || '',
+  VNP_URL: process.env.VNP_URL || 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html',
+  VNP_RETURN_URL:
+    process.env.VNP_RETURN_URL || `${process.env.BASE_URL || 'http://localhost:5000'}/api/v1/payments/vnpay-return`,
 };

@@ -28,6 +28,10 @@ class ApiError extends Error {
     return new ApiError(409, message);
   }
 
+  static gone(message = 'Tài nguyên đã hết hạn hoặc không còn khả dụng') {
+    return new ApiError(410, message);
+  }
+
   static internal(message = 'Lỗi máy chủ nội bộ') {
     return new ApiError(500, message);
   }

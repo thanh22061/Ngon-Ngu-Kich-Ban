@@ -1,6 +1,24 @@
 const app = require('./app');
 const { PORT, NODE_ENV } = require('./config/environment');
 const prisma = require('./config/db');
+const bookingService = require('./services/bookingService');
+
+const EXPIRE_INTERVAL_MS = 60 * 1000;
+
+function startExpiryJob() {
+  const timer = setInterval(async () => {
+    try {
+      const expired = await bookingService.expireStaleBookings();
+      if (expired > 0) {
+        console.log(`⏰ Đã hủy ${expired} đơn hết hạn giữ chỗ`);
+      }
+    } catch (error) {
+      console.warn('⚠️ Không quét được đơn hết hạn:', error.message);
+    }
+  }, EXPIRE_INTERVAL_MS);
+  timer.unref();
+  return timer;
+}
 
 async function startServer() {
   try {
@@ -14,12 +32,14 @@ async function startServer() {
       console.log(`📡 Health Check URL: http://localhost:${PORT}/api/health`);
       console.log(`📚 API Base URL:     http://localhost:${PORT}/api/v1`);
     });
+    startExpiryJob();
   } catch (error) {
     console.error('❌ SQL Server connection warning:', error.message);
     app.listen(PORT, () => {
       console.warn(`⚠️ Server listening on port ${PORT} (SQL Server pending connection: ${error.message})`);
       console.log(`🌐 Frontend Web UI:  http://localhost:${PORT}`);
     });
+    startExpiryJob();
   }
 }
 

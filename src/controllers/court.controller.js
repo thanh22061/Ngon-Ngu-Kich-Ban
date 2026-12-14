@@ -2,6 +2,7 @@ const prisma = require('../config/db');
 const ApiError = require('../utils/apiError');
 const ApiResponse = require('../utils/apiResponse');
 const { BASE_URL } = require('../config/environment');
+const policy = require('../../shared/paymentPolicy');
 
 /**
  * GET /api/v1/courts?venueId=:id
@@ -175,7 +176,9 @@ async function remove(req, res, next) {
     const activeBookings = await prisma.booking.count({
       where: {
         courtId,
-        status: { in: ['PENDING', 'CONFIRMED'] },
+        status: {
+          in: [policy.BOOKING_STATUS.PENDING, policy.BOOKING_STATUS.CONFIRMED],
+        },
       },
     });
 

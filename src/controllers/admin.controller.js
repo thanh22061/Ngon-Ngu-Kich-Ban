@@ -3,6 +3,25 @@ const prisma = require('../config/db');
 const ApiError = require('../utils/apiError');
 const ApiResponse = require('../utils/apiResponse');
 const passwordVault = require('../utils/passwordVault');
+const policy = require('../../shared/paymentPolicy');
+
+/**
+ * Doanh thu thực = số đã thu - số đã hoàn, tính từ payment.
+ * Không dùng bookings.totalAmount vì có thể chưa thanh toán.
+ */
+function revenueOfBooking(booking) {
+  const payment = booking && booking.payment;
+  if (!payment) return 0;
+  const paidStatuses = [
+    policy.PAYMENT_STATUS.PAID,
+    policy.PAYMENT_STATUS.REFUND_PENDING,
+    policy.PAYMENT_STATUS.REFUNDED,
+  ];
+  const paid = Number(
+    payment.paidAmount || (paidStatuses.includes(payment.status) ? payment.amount : 0)
+  );
+  return paid - Number(payment.refundAmount || 0);
+}
 
 /**
  * GET /api/v1/admin/stats
@@ -16,7 +35,7 @@ async function getDashboardStats(req, res, next) {
       pendingVenues,
       totalCourts,
       totalBookings,
-      revenueAgg,
+      paymentBookings,
       recentBookings,
     ] = await Promise.all([
       prisma.user.count(),
@@ -24,10 +43,7 @@ async function getDashboardStats(req, res, next) {
       prisma.venue.count({ where: { status: 'PENDING' } }),
       prisma.court.count(),
       prisma.booking.count(),
-      prisma.payment.aggregate({
-        where: { status: 'PAID' },
-        _sum: { amount: true },
-      }),
+      prisma.booking.findMany({ include: { payment: true } }),
       prisma.booking.findMany({
         take: 10,
         orderBy: { createdAt: 'desc' },
@@ -39,6 +55,11 @@ async function getDashboardStats(req, res, next) {
       }),
     ]);
 
+    const totalRevenue = paymentBookings.reduce(
+      (sum, booking) => sum + revenueOfBooking(booking),
+      0
+    );
+
     return ApiResponse.success(
       res,
       {
@@ -48,7 +69,7 @@ async function getDashboardStats(req, res, next) {
           pendingVenues,
           totalCourts,
           totalBookings,
-          totalRevenue: Number(revenueAgg._sum.amount || 0),
+          totalRevenue,
         },
         recentBookings,
       },
@@ -349,21 +370,15 @@ async function getVenueStats(req, res, next) {
       totalBookings,
       completedBookings,
       cancelledBookings,
-      revenueAgg,
+      paidBookings,
       recentBookings,
     ] = await Promise.all([
       prisma.venue.count({ where: venueFilter }),
       prisma.court.count({ where: { venue: venueFilter } }),
       prisma.booking.count({ where: bookingWhere }),
-      prisma.booking.count({ where: { ...bookingWhere, status: 'COMPLETED' } }),
-      prisma.booking.count({ where: { ...bookingWhere, status: 'CANCELLED' } }),
-      prisma.booking.aggregate({
-        where: {
-          ...bookingWhere,
-          status: { in: ['CONFIRMED', 'COMPLETED'] },
-        },
-        _sum: { totalAmount: true },
-      }),
+      prisma.booking.count({ where: { ...bookingWhere, status: policy.BOOKING_STATUS.CONFIRMED } }),
+      prisma.booking.count({ where: { ...bookingWhere, status: policy.BOOKING_STATUS.CANCELLED } }),
+      prisma.booking.findMany({ where: bookingWhere, include: { payment: true } }),
       prisma.booking.findMany({
         where: bookingWhere,
         take: 10,
@@ -376,6 +391,11 @@ async function getVenueStats(req, res, next) {
       }),
     ]);
 
+    const totalRevenue = paidBookings.reduce(
+      (sum, booking) => sum + revenueOfBooking(booking),
+      0
+    );
+
     return ApiResponse.success(
       res,
       {
@@ -385,7 +405,7 @@ async function getVenueStats(req, res, next) {
           totalBookings,
           completedBookings,
           cancelledBookings,
-          totalRevenue: Number(revenueAgg._sum.totalAmount || 0),
+          totalRevenue,
         },
         recentBookings,
       },

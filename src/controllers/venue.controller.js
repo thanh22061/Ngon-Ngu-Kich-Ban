@@ -1,6 +1,8 @@
 const prisma = require('../config/db');
 const ApiError = require('../utils/apiError');
 const ApiResponse = require('../utils/apiResponse');
+const pricing = require('../../shared/pricing');
+const policy = require('../../shared/paymentPolicy');
 
 /**
  * Helper tạo slug từ tên tiếng Việt
@@ -162,7 +164,8 @@ async function getAvailability(req, res, next) {
     const { date } = req.query;
 
     const targetDateStr = date || new Date().toISOString().slice(0, 10);
-    const targetDate = new Date(targetDateStr);
+    const targetDate = new Date(`${targetDateStr}T00:00:00Z`);
+    const now = new Date();
 
     const venue = await prisma.venue.findUnique({
       where: { id: parseInt(id) },
@@ -174,13 +177,14 @@ async function getAvailability(req, res, next) {
             bookings: {
               where: {
                 bookingDate: targetDate,
-                status: { notIn: ['CANCELLED', 'REJECTED'] },
+                status: { in: ['PENDING', 'CONFIRMED'] },
               },
               select: {
                 id: true,
                 startTime: true,
                 endTime: true,
                 status: true,
+                holdExpiresAt: true,
               },
             },
           },
@@ -192,35 +196,41 @@ async function getAvailability(req, res, next) {
       return next(ApiError.notFound('Không tìm thấy cụm sân'));
     }
 
-    // Tạo danh sách các slot 1 tiếng từ openTime đến closeTime
-    const openHour = parseInt((venue.openTime || '06:00').split(':')[0], 10);
-    const closeHour = parseInt((venue.closeTime || '23:00').split(':')[0], 10);
+    const openTime = venue.openTime || '06:00';
+    const closeTime = venue.closeTime || '23:00';
+    const dayOfWeek = policy.getGmt7DayOfWeek(targetDateStr);
+
+    // Slot hiển thị 30 phút, cùng nguồn công thức với lúc chốt giá.
+    let displaySlots = [];
+    try {
+      displaySlots = pricing.buildSlots(openTime, closeTime, pricing.SLOT_MINUTES);
+    } catch (error) {
+      return next(ApiError.badRequest(error.message));
+    }
 
     const courtsAvailability = venue.courts.map((court) => {
-      const slots = [];
-      for (let h = openHour; h < closeHour; h++) {
-        const slotStart = `${String(h).padStart(2, '0')}:00`;
-        const slotEnd = `${String(h + 1).padStart(2, '0')}:00`;
+      const activeBookings = (court.bookings || []).filter(
+        (b) =>
+          b.status === 'CONFIRMED' ||
+          (b.status === 'PENDING' && !policy.isHoldExpired(b.holdExpiresAt, now))
+      );
 
-        // Kiểm tra xem slot này có giao với booking nào không
-        const bookedItem = court.bookings.find(
-          (b) => slotStart < b.endTime && slotEnd > b.startTime
+      const slots = displaySlots.map((slot) => {
+        const bookedItem = activeBookings.find(
+          (b) => slot.startTime < b.endTime && slot.endTime > b.startTime
         );
+        const rulePrice = pricing.getSlotPrice(court.priceRules, slot.startTime, dayOfWeek);
 
-        // Tìm giá theo PriceRule
-        const rule = court.priceRules.find(
-          (r) => slotStart >= r.startTime && slotStart < r.endTime
-        );
-
-        slots.push({
-          startTime: slotStart,
-          endTime: slotEnd,
-          price: rule ? Number(rule.price) : 150000,
-          isPeak: rule ? rule.isPeak : false,
+        return {
+          startTime: slot.startTime,
+          endTime: slot.endTime,
+          price: rulePrice ? rulePrice.price : null,
+          hourlyPrice: rulePrice ? rulePrice.hourlyPrice : null,
+          isPeak: rulePrice ? rulePrice.isPeak : false,
           isBooked: Boolean(bookedItem),
           bookingStatus: bookedItem ? bookedItem.status : null,
-        });
-      }
+        };
+      });
 
       return {
         courtId: court.id,
@@ -237,8 +247,10 @@ async function getAvailability(req, res, next) {
         venueId: venue.id,
         venueName: venue.name,
         date: targetDateStr,
-        openTime: venue.openTime,
-        closeTime: venue.closeTime,
+        openTime,
+        closeTime,
+        holdMinutes: policy.HOLD_MINUTES,
+        slotMinutes: pricing.SLOT_MINUTES,
         courts: courtsAvailability,
       },
       'Lấy lịch trống của cụm sân thành công'

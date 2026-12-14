@@ -2,6 +2,7 @@ const prisma = require('../config/db');
 const ApiError = require('../utils/apiError');
 const ApiResponse = require('../utils/apiResponse');
 const { ROLES } = require('../config/roles');
+const policy = require('../../shared/paymentPolicy');
 
 /**
  * Hàm tính lại điểm trung bình (ratingAvg) và tổng số đánh giá (reviewCount) của Venue
@@ -94,8 +95,18 @@ async function create(req, res, next) {
       return next(ApiError.forbidden('Bạn chỉ có thể đánh giá lịch đặt sân của chính mình'));
     }
 
-    if (booking.status !== 'COMPLETED') {
-      return next(ApiError.badRequest('Chỉ được phép đánh giá khi lịch đặt sân đã hoàn thành (COMPLETED)'));
+    const endAt = policy.toGmt7Instant(
+      String(booking.bookingDate).slice(0, 10),
+      booking.endTime
+    );
+    if (
+      booking.status !== policy.BOOKING_STATUS.CONFIRMED ||
+      !endAt ||
+      endAt.getTime() > Date.now()
+    ) {
+      return next(
+        ApiError.badRequest('Chỉ được đánh giá khi lịch đặt sân đã được xác nhận và đã chơi xong')
+      );
     }
 
     if (booking.review) {
@@ -126,12 +137,12 @@ async function create(req, res, next) {
 
       await recalculateVenueRating(tx, booking.court.venueId);
 
-      // Thông báo cho chủ sân
+      // Thông báo xác nhận cho khách (ADMIN có thể xem trong danh sách đánh giá)
       await tx.notification.create({
         data: {
-          userId: booking.court.venue.ownerId,
-          title: 'Có đánh giá mới từ khách hàng',
-          message: `Khách hàng ${req.user.fullName} đã đánh giá ${parsedRating} sao cho ${booking.court.name}.`,
+          userId: booking.userId,
+          title: 'Cảm ơn bạn đã đánh giá',
+          message: `Bạn đã gửi đánh giá ${parsedRating} sao cho ${booking.court.name}.`,
           type: 'SYSTEM',
         },
       });

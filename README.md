@@ -11,10 +11,17 @@
 - **Ma trận đặt sân thời gian thực**:
   - Tra cứu khung giờ trống theo ngày, tự động tính giá giờ thường / giờ vàng cao điểm.
   - Chống trùng lịch đặt sân 100%, áp dụng mã giảm giá (`CHAOBANMOI`, `CUOITUANVUI`).
-  - Hỗ trợ thanh toán qua **Cổng VNPay Sandbox** hoặc tiền mặt tại sân; hoàn tiền tự động khi hủy trước giờ chơi tối thiểu 2 tiếng.
+  - Hỗ trợ thanh toán **VNPay Sandbox**, **VietQR** hoặc **tiền mặt tại sân**; mỗi đơn được giữ chỗ 15 phút. Hủy trước giờ chơi tối thiểu 2 tiếng được hoàn 100% số đã thanh toán (ADMIN xác nhận chuyển hoàn).
 - **Phân quyền 2 vai trò (`CUSTOMER`, `ADMIN`)**:
-  - **Khách hàng (`CUSTOMER`)**: Tìm kiếm sân, lọc trên bản đồ, đặt lịch, thanh toán VNPay, quản lý lịch đặt & đánh giá sân.
-  - **Quản trị viên (`ADMIN`)**: Quản lý toàn bộ cụm sân, sân con, bảng giá theo khung giờ, duyệt đơn đặt sân, phản hồi đánh giá, xem thống kê doanh thu; đồng thời phê duyệt cụm sân mới, quản lý tài khoản người dùng, danh mục môn thể thao & mã giảm giá toàn hệ thống.
+  - **Khách hàng (`CUSTOMER`)**: Tìm kiếm sân, lọc trên bản đồ, đặt lịch, thanh toán VNPay/VietQR, quản lý lịch đặt & đánh giá sân.
+  - **Quản trị viên (`ADMIN`)**: Quản lý toàn bộ cụm sân, sân con, bảng giá theo khung giờ, xác nhận thanh toán VietQR/tiền mặt, xác nhận hoàn tiền, phản hồi đánh giá, xem thống kê doanh thu; đồng thời phê duyệt cụm sân mới, quản lý tài khoản người dùng & mã giảm giá toàn hệ thống.
+
+### Luồng trạng thái
+- **Booking**: `PENDING → CONFIRMED | CANCELLED | EXPIRED`
+- **Payment**: `PENDING → PAID | FAILED`, `PAID → REFUND_PENDING → REFUNDED`
+- Giá và số tiền do server tính từ `price_rules` + mã giảm giá; client chỉ hiển thị báo giá `POST /bookings/quote`, không gửi số tiền lên server.
+- VNPay: IPN + return đều xác thực chữ ký, TmnCode và số tiền; xử lý lặp an toàn (idempotent).
+- VietQR/tiền mặt: không có webhook, ADMIN đối chiếu sao kê rồi bấm xác nhận.
 
 ---
 
@@ -48,6 +55,16 @@ npm run seed
 npm run dev
 ```
 Truy cập ứng dụng tại: **http://localhost:5000**
+
+### 4. Biến môi trường thanh toán
+Sao chép `.env.example` thành `.env` và điền thông tin VNPay Sandbox (không commit giá trị thật):
+```
+VNP_TMN_CODE=...
+VNP_HASH_SECRET=...
+VNP_URL=https://sandbox.vnpayment.vn/paymentv2/vpcpay.html
+VNP_RETURN_URL=http://localhost:5000/api/v1/payments/vnpay-return
+```
+Thiếu cấu hình VNPay thì hệ thống vẫn chạy với VietQR/tiền mặt (ADMIN xác nhận tay).
 
 ---
 
