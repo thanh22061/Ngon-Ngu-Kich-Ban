@@ -46,4 +46,19 @@ async function authenticate(req, res, next) {
   }
 }
 
+/**
+ * Xác thực tùy chọn cho endpoint hỗ trợ cả khách vãng lai và user đăng nhập.
+ * Nếu không có Authorization header -> req.user = null và cho đi qua.
+ * Nếu có Authorization header -> kiểm tra JWT nghiêm ngặt (sai/hết hạn trả 401).
+ */
+async function optionalAuthenticate(req, res, next) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader) {
+    req.user = null;
+    return next();
+  }
+  return authenticate(req, res, next);
+}
+
+authenticate.optionalAuthenticate = optionalAuthenticate;
 module.exports = authenticate;

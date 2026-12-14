@@ -26,8 +26,15 @@ const otpLimiter = createLimiter({
   message: 'Quá nhiều yêu cầu OTP, vui lòng thử lại sau 15 phút',
 });
 
+const chatLimiter = createLimiter({
+  windowMs: 60 * 1000,
+  max: 20,
+  message: 'Bạn gửi tin nhắn quá nhanh, vui lòng thử lại sau ít phút',
+});
+
 module.exports = {
   createLimiter,
   authLimiter,
   otpLimiter,
+  chatLimiter,
 };
