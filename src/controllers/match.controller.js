@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const ApiError = require('../utils/apiError');
 const ApiResponse = require('../utils/apiResponse');
+const { ROLES } = require('../config/roles');
 
 const MATCHES_FILE = path.join(__dirname, '../data/matches.json');
 
@@ -136,12 +137,19 @@ async function createMatch(req, res, next) {
     const matches = readMatches();
     const newId = matches.length > 0 ? Math.max(...matches.map(m => Number(m.id) || 0)) + 1 : 1;
 
-    const initialJoined = (matchType === 'TIM_DOI_THU') ? 1 : 1; // Chủ kèo đã là 1 người
-    const parsedNeeded = Number(neededCount) || (matchType === 'TIM_DOI_THU' ? 1 : 2);
+    const initialJoined = 1; // Chủ kèo đã là 1 người
+    const defaultNeeded = matchType === 'TIM_DOI_THU' ? 1 : 2;
+    const parsedNeeded = neededCount === undefined || neededCount === null || neededCount === ''
+      ? defaultNeeded
+      : Number(neededCount);
+    if (!Number.isInteger(parsedNeeded) || parsedNeeded < 1) {
+      return next(ApiError.badRequest('Số lượng người cần tìm phải là số nguyên dương (>= 1)'));
+    }
     const max = initialJoined + parsedNeeded;
 
     const newMatch = {
       id: newId,
+      creatorId: req.user ? req.user.id : null,
       title: title.trim(),
       sportSlug: sportSlug.trim(),
       sportName: sportName || (sportSlug === 'pickleball' ? 'Pickleball' : sportSlug === 'bong-da-mini' ? 'Bóng đá mini' : sportSlug === 'cau-long' ? 'Cầu lông' : 'Thể thao'),
@@ -210,7 +218,10 @@ async function joinMatch(req, res, next) {
       return next(ApiError.badRequest('Kèo này hiện đã đủ người hoặc đã đóng đăng ký'));
     }
 
-    const addCount = Number(count) || 1;
+    const addCount = count === undefined || count === null || count === '' ? 1 : Number(count);
+    if (!Number.isInteger(addCount) || addCount < 1) {
+      return next(ApiError.badRequest('Số lượng người tham gia phải là số nguyên dương (>= 1)'));
+    }
     const currentJoined = Number(match.joinedCount) || 0;
     const maxAllowed = Number(match.maxCount) || (currentJoined + Number(match.neededCount) || 4);
 
@@ -259,8 +270,16 @@ async function cancelMatch(req, res, next) {
       return next(ApiError.notFound('Không tìm thấy kèo'));
     }
 
-    // Nếu truyền SĐT thì kiểm tra xem có khớp SĐT chủ kèo không
-    if (phone && matches[index].creatorPhone && matches[index].creatorPhone !== phone.trim()) {
+    const match = matches[index];
+    const isAdmin = req.user && req.user.role === ROLES.ADMIN;
+    const isCreatorById = match.creatorId != null && req.user && Number(match.creatorId) === Number(req.user.id);
+    const isCreatorByPhone =
+      match.creatorId == null &&
+      phone &&
+      match.creatorPhone &&
+      match.creatorPhone === String(phone).trim();
+
+    if (!isAdmin && !isCreatorById && !isCreatorByPhone) {
       return next(ApiError.forbidden('Chỉ người tạo kèo mới có quyền hủy kèo này'));
     }
 
