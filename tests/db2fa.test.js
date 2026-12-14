@@ -37,3 +37,23 @@ test('prisma schema and sqlserver script define all 2FA columns on users', () =>
     assert.match(sqlScript, new RegExp(col), `Missing ${col} in sportzone_sqlserver.sql`);
   }
 });
+
+test('rowToCamel gắn hậu tố Z cho timestamp UTC từ SQL Server nhưng giữ nguyên ngày nghiệp vụ', () => {
+  const db = require('../src/config/db');
+  const userRow = db.rowToCamel('users', {
+    id: 1,
+    two_factor_otp_expires: '2026-12-14T07:40:00',
+    two_factor_otp_sent_at: '2026-12-14T07:35:00.123',
+  });
+  assert.equal(userRow.twoFactorOtpExpires, '2026-12-14T07:40:00Z');
+  assert.equal(userRow.twoFactorOtpSentAt, '2026-12-14T07:35:00.123Z');
+  assert.equal(new Date(userRow.twoFactorOtpExpires).toISOString(), '2026-12-14T07:40:00.000Z');
+
+  const bookingRow = db.rowToCamel('bookings', {
+    id: 10,
+    booking_date: '2026-12-14T00:00:00',
+    hold_expires_at: '2026-12-14T07:45:00',
+  });
+  assert.equal(bookingRow.bookingDate, '2026-12-14T00:00:00');
+  assert.equal(bookingRow.holdExpiresAt, '2026-12-14T07:45:00Z');
+});

@@ -2,9 +2,175 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const ApiError = require('../utils/apiError');
+const prisma = require('../config/db');
 const { createLlmClient } = require('./llmClient');
 const { createChatContext } = require('./chatContext');
 const { createChatTools } = require('./chatTools');
+
+const SPORT_KEYWORDS = [
+  { key: 'pickleball', patterns: ['pickleball', 'pickle', 'píc'] },
+  { key: 'cầu lông', patterns: ['cầu lông', 'cau long', 'badminton'] },
+  { key: 'bóng đá', patterns: ['bóng đá', 'bong da', 'đá bóng', 'da bong', 'football', 'mini'] },
+  { key: 'tennis', patterns: ['tennis', 'quần vợt', 'quan vot'] },
+  { key: 'bóng rổ', patterns: ['bóng rổ', 'bong ro', 'basketball'] },
+];
+
+const DISTRICT_LIST = [
+  'Bắc Từ Liêm',
+  'Cầu Giấy',
+  'Nam Từ Liêm',
+  'Tây Hồ',
+  'Ba Đình',
+  'Đống Đa',
+  'Hai Bà Trưng',
+  'Thanh Xuân',
+  'Hoàng Mai',
+  'Hà Đông',
+  'Long Biên',
+  'Hoàn Kiếm',
+  'Gia Lâm',
+  'Hoài Đức',
+];
+
+function normalizeText(str) {
+  return String(str || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+}
+
+async function buildLocalFallbackReply(text, actor, chatTools) {
+  const lower = String(text || '').toLowerCase().trim();
+  const norm = normalizeText(lower);
+
+  // 1. Chào hỏi
+  if (/^(xin chao|chao|hello|hi|hey|alo)\b/.test(norm) && norm.length <= 25) {
+    return (
+      'Chào bạn! Mình là **Trợ lý SportZone**.\n' +
+      'Bạn có thể hỏi mình:\n' +
+      '• Tìm sân theo môn & quận (VD: *"Tìm sân cầu lông Cầu Giấy"*, *"Sân pickleball Tây Hồ"*)\n' +
+      '• Chính sách giữ chỗ, hủy sân & hoàn tiền\n' +
+      '• Mã giảm giá đang áp dụng\n' +
+      '• Xem lịch đặt sân của bạn (khi đã đăng nhập)'
+    );
+  }
+
+  // 2. Chính sách hủy / hoàn tiền / thanh toán / giữ chỗ
+  if (/(chinh sach|huy|hoan tien|hoan coc|giu cho|thanh toan|vnpay|vietqr|coc)/.test(norm)) {
+    const policy = await chatTools.executeTool('getPolicies', {}, { user: actor?.user || null });
+    const hold = policy.holdMinutes || 10;
+    return (
+      '**Chính sách đặt sân & hoàn hủy SportZone:**\n' +
+      `• **Giữ chỗ tạm thời:** ${hold} phút kể từ khi tạo đơn PENDING.\n` +
+      '• **Phương thức thanh toán:** VNPay Sandbox, chuyển khoản VietQR, hoặc tiền mặt tại sân.\n' +
+      '• **Hoàn tiền khi hủy:** Hủy trước giờ chơi tối thiểu **2 tiếng** sẽ được hoàn **100%** số tiền đã thanh toán (Admin đối chiếu & xác nhận chuyển hoàn).'
+    );
+  }
+
+  // 3. Mã giảm giá / voucher / coupon
+  if (/(ma giam gia|voucher|coupon|khuyen mai|giam gia|uu dai)/.test(norm)) {
+    const coupons = await prisma.coupon.findMany({ where: { isActive: true } }).catch(() => []);
+    const active = (coupons || []).filter(
+      (c) => c && c.isActive !== false && (!c.validUntil || new Date(c.validUntil) >= new Date())
+    );
+    if (active.length === 0) {
+      return 'Hiện tại chưa có mã giảm giá nào đang hoạt động. Bạn theo dõi thêm tại trang chủ SportZone nhé!';
+    }
+    const lines = active.slice(0, 6).map((c) => {
+      const val =
+        c.discountType === 'FIXED' || (c.discountAmount && !c.discountPercent)
+          ? `giảm **${Number(c.discountAmount || c.discountValue || 0).toLocaleString('vi-VN')}đ**`
+          : `giảm **${c.discountPercent || c.discountValue || 0}%**`;
+      return `• **${c.code}**: ${val}`;
+    });
+    return `**Mã giảm giá đang áp dụng tại SportZone:**\n${lines.join('\n')}\nBạn nhập mã trực tiếp ở bước Thanh toán nhé!`;
+  }
+
+  // 4. Lịch đặt của tôi / đơn hàng của tôi
+  if (/(lich dat|don dat|don cua toi|san da dat|booking cua toi|my booking)/.test(norm)) {
+    if (!actor?.user?.id) {
+      return 'Bạn cần **đăng nhập** tài khoản để mình tra cứu lịch đặt sân cá nhân nhé.';
+    }
+    const res = await chatTools.executeTool('getMyBookings', { limit: 5 }, { user: actor.user });
+    const list = res.bookings || [];
+    if (list.length === 0) {
+      return 'Bạn chưa có đơn đặt sân nào gần đây. Hãy tìm sân yêu thích và đặt thử nhé!';
+    }
+    const lines = list.map(
+      (b) =>
+        `• **${b.bookingCode || `#${b.id}`}** — ${b.startTime || ''}-${b.endTime || ''} (${b.status}) — **${Number(b.totalAmount || 0).toLocaleString('vi-VN')}đ**`
+    );
+    return `**Lịch đặt sân gần đây của bạn:**\n${lines.join('\n')}`;
+  }
+
+  // 5. Thống kê Admin
+  if (/(thong ke|tong quan he thong|bao cao|admin summary)/.test(norm)) {
+    if (actor?.user?.role !== 'ADMIN') {
+      return 'Chức năng xem thống kê hệ thống chỉ dành cho tài khoản **Quản trị viên (ADMIN)**.';
+    }
+    const summary = await chatTools.executeTool('getAdminSummary', {}, { user: actor.user });
+    return (
+      '**Thống kê nhanh hệ thống SportZone:**\n' +
+      `• Tổng người dùng: **${summary.totalUsers}**\n` +
+      `• Tổng cụm sân: **${summary.totalVenues}**\n` +
+      `• Tổng đơn đặt sân: **${summary.totalBookings}**`
+    );
+  }
+
+  // 6. Tìm kiếm sân theo môn / quận / từ khóa
+  const matchedSport = SPORT_KEYWORDS.find((s) => s.patterns.some((p) => norm.includes(normalizeText(p))));
+  const matchedDistrict = DISTRICT_LIST.find((d) => norm.includes(normalizeText(d)));
+
+  let keyword = '';
+  if (!matchedSport && !matchedDistrict) {
+    const cleaned = lower
+      .replace(/(tìm|tim|sân|san|ở|o|gần|gan|khu vực|khu vuc|quận|quan|cho tôi|cho minh|giúp|giup|có|co|nào|nao|không|khong|\?)/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (cleaned.length >= 2) keyword = cleaned;
+  }
+
+  if (matchedSport || matchedDistrict || keyword || /(san|tim|gia|choi|mon)/.test(norm)) {
+    const searchRes = await chatTools.executeTool(
+      'searchVenues',
+      {
+        sport: matchedSport ? matchedSport.key : '',
+        district: matchedDistrict || '',
+        keyword,
+      },
+      { user: actor?.user || null }
+    );
+    const venues = searchRes.venues || [];
+    if (venues.length > 0) {
+      const top = venues.slice(0, 5);
+      const headerParts = [];
+      if (matchedSport) headerParts.push(`môn **${matchedSport.key}**`);
+      if (matchedDistrict) headerParts.push(`khu vực **${matchedDistrict}**`);
+      const header =
+        headerParts.length > 0
+          ? `Mình tìm thấy các cụm sân phù hợp (${headerParts.join(', ')}):`
+          : 'Gợi ý các cụm sân nổi bật trên SportZone:';
+      const lines = top.map(
+        (v) =>
+          `• [${v.name}](${v.link}) — ${v.district || ''}${v.ratingAvg ? ` (⭐ ${v.ratingAvg})` : ''}\n  📍 ${v.address || ''} • ⏰ ${v.openTime || '06:00'}-${v.closeTime || '23:00'}`
+      );
+      return `${header}\n${lines.join('\n')}\nBấm vào tên sân để xem giá và đặt khung giờ trống ngay nhé!`;
+    }
+    return (
+      'Mình chưa tìm thấy cụm sân khớp chính xác yêu cầu của bạn (hệ thống hiện có hơn 100 cụm sân tại **Hà Nội**: Cầu Giấy, Bắc Từ Liêm, Tây Hồ, Nam Từ Liêm, Đống Đa, Long Biên, Hà Đông...).\n' +
+      'Bạn thử hỏi lại như: *"Tìm sân pickleball Cầu Giấy"* hoặc *"Tìm sân bóng đá Bắc Từ Liêm"* nhé!'
+    );
+  }
+
+  return (
+    'Mình là trợ lý tư vấn đặt sân **SportZone**. Bạn có thể hỏi về:\n' +
+    '• Tìm sân theo môn (Pickleball, Cầu lông, Bóng đá mini, Tennis, Bóng rổ) và quận tại Hà Nội\n' +
+    '• Chính sách giữ chỗ, hủy sân & hoàn tiền\n' +
+    '• Mã giảm giá đang áp dụng\n' +
+    '• Lịch đặt sân cá nhân (khi đã đăng nhập)'
+  );
+}
 
 const DEFAULT_STORE_PATH = path.join(__dirname, '../data/chat_sessions.json');
 const MAX_MESSAGE_LENGTH = 1000;
@@ -270,17 +436,21 @@ function createChatService(deps = {}) {
         if (!finalReply) {
           finalReply = 'Mình chưa tìm được câu trả lời phù hợp, bạn vui lòng hỏi cụ thể hơn nhé.';
         }
-      } catch {
-        return {
-          userMessage: userMsg,
-          assistantMessage: {
-            id: null,
-            role: 'assistant',
-            content: 'Xin lỗi, trợ lý đang bận hoặc gặp sự cố kết nối. Bạn vui lòng bấm gửi lại nhé.',
-            createdAt: new Date().toISOString(),
-          },
-          fallback: true,
-        };
+      } catch (err) {
+        if (err && err.code === 'MISSING_LLM_API_KEY') {
+          finalReply = await buildLocalFallbackReply(text, actor, chatTools);
+        } else {
+          return {
+            userMessage: userMsg,
+            assistantMessage: {
+              id: null,
+              role: 'assistant',
+              content: 'Xin lỗi, trợ lý đang bận hoặc gặp sự cố kết nối. Bạn vui lòng bấm gửi lại nhé.',
+              createdAt: new Date().toISOString(),
+            },
+            fallback: true,
+          };
+        }
       }
 
       const assistantMsg = {

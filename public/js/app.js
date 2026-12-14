@@ -9,8 +9,6 @@
  * 6. Lịch đặt của tôi (Tabs trạng thái, thẻ đặt sân, chi tiết lượt đặt, nút thanh toán/hủy/đánh giá)
  */
 
-const { isAdmin } = window.SZRoles;
-
 const app = {
   currentPage: 'home',
   sports: [],
@@ -383,14 +381,13 @@ const app = {
     }
   },
 
-  handlePartnerClick() {
+  openAdminArea() {
     const user = api.getCurrentUser();
     if (isAdmin(user)) {
-      this.navigate('owner');
+      this.navigate('admin');
     } else if (user) {
-      this.toast('Chỉ Quản trị viên mới truy cập khu vực quản lý cụm sân', 'error');
+      this.toast('Chỉ Quản trị viên mới truy cập khu vực quản trị', 'error');
     } else {
-      // Chỉ ADMIN quản lý cụm sân, không còn đăng ký tự do vai trò chủ sân
       this.openAuthModal('login');
     }
   },
@@ -412,8 +409,6 @@ const app = {
       await this.renderCheckoutPage();
     } else if (page === 'my-bookings') {
       await this.renderMyBookings();
-    } else if (page === 'owner') {
-      await this.renderOwnerDashboard();
     } else if (page === 'admin') {
       await this.renderAdminDashboard();
     }
@@ -1447,7 +1442,7 @@ const app = {
           </div>
         </section>
 
-        <!-- 8. BANNER DÀNH CHO QUẢN TRỊ VIÊN CỤM SÂN -->
+        <!-- 8. BANNER DÀNH CHO QUẢN TRỊ VIÊN -->
         <div class="sannha-hero-bg rounded-3xl p-8 sm:p-10 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-6 shadow-lg">
           <div>
             <span class="text-[10px] font-bold text-limeaccent uppercase tracking-wider">Dành cho quản trị viên</span>
@@ -1457,7 +1452,7 @@ const app = {
             </p>
           </div>
           <button
-            onclick="app.handlePartnerClick()"
+            onclick="app.openAdminArea()"
             class="tactile-btn tactile-btn-accent px-6 py-3.5 rounded-2xl text-xs font-black shadow-md shrink-0"
           >
             <span>Đăng nhập quản trị</span>
@@ -4082,182 +4077,8 @@ const app = {
   },
 
   // =========================================================================
-  // 6. KHU VỰC QUẢN LÝ CỤM SÂN (ADMIN) & ADMIN DASHBOARD
+  // 6. KHU VỰC QUẢN TRỊ HỆ THỐNG (ADMIN DASHBOARD)
   // =========================================================================
-  async renderOwnerDashboard() {
-    const container = document.getElementById('app-content');
-    container.innerHTML = `<div class="max-w-7xl mx-auto px-4 py-10 text-center text-xs text-slate-400">Đang tải dữ liệu Quản lý Cụm sân...</div>`;
-
-    try {
-      const [statsRes, myVenuesRes, ownerBookingsRes] = await Promise.all([
-        api.request('/admin/venue-stats'),
-        api.request('/venues/owner/me'),
-        api.request('/bookings/owner'),
-      ]);
-
-      const summary = statsRes.summary || {};
-      const venues = myVenuesRes.venues || [];
-      this.ownerVenues = venues;
-      const bookings = ownerBookingsRes.bookings || [];
-
-      container.innerHTML = `
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <h1 class="text-2xl font-black text-slate-900">Quản Lý Cụm Sân & Doanh Thu (Quản Trị Viên)</h1>
-              <p class="text-xs text-slate-500 mt-1">Quản lý cơ sở, sân con, khung giá giờ vàng và phê duyệt lượt đặt của khách</p>
-            </div>
-            <div class="flex gap-2">
-              <button onclick="app.openCreateVenueModal()" class="px-4 py-2 rounded-xl bg-brand-700 hover:bg-brand-800 text-white text-xs font-bold shadow-xs">
-                + Thêm Cụm Sân Mới
-              </button>
-              <button onclick="app.openCreateCourtModal(${venues[0]?.id || ''})" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-black text-white text-xs font-bold">
-                + Thêm Sân Con
-              </button>
-            </div>
-          </div>
-
-          <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div class="bg-white p-5 rounded-3xl border border-slate-200/90 shadow-2xs">
-              <span class="text-xs text-slate-500 font-medium">Tổng Doanh Thu</span>
-              <div class="text-2xl font-black text-brand-800 mt-1">${this.formatVND(summary.totalRevenue)}</div>
-            </div>
-            <div class="bg-white p-5 rounded-3xl border border-slate-200/90 shadow-2xs">
-              <span class="text-xs text-slate-500 font-medium">Cơ sở / Sân con</span>
-              <div class="text-2xl font-black text-slate-900 mt-1">${summary.totalVenues || 0} / ${summary.totalCourts || 0} sân</div>
-            </div>
-            <div class="bg-white p-5 rounded-3xl border border-slate-200/90 shadow-2xs">
-              <span class="text-xs text-slate-500 font-medium">Tổng Lượt Đặt</span>
-              <div class="text-2xl font-black text-blue-600 mt-1">${summary.totalBookings || 0} đơn</div>
-            </div>
-            <div class="bg-white p-5 rounded-3xl border border-slate-200/90 shadow-2xs">
-              <span class="text-xs text-slate-500 font-medium">Đã xác nhận / Đã hủy</span>
-              <div class="text-2xl font-black text-emerald-700 mt-1">${summary.completedBookings || 0} / <span class="text-red-500">${summary.cancelledBookings || 0}</span></div>
-            </div>
-          </div>
-
-          <!-- Venue & Courts List -->
-          <div class="bg-white rounded-3xl border border-slate-200/90 p-6 shadow-2xs">
-            <h2 class="text-base font-extrabold text-slate-900 mb-4">Danh Sách Cụm Sân Của Bạn</h2>
-            <div class="space-y-4">
-              ${venues
-                .map(
-                  (v) => `
-                <div class="p-4 rounded-2xl border border-slate-200 bg-slate-50/50">
-                  <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-                    <div>
-                      <span class="font-extrabold text-sm text-slate-900">${v.name}</span>
-                      <span class="ml-2 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                        v.status === 'APPROVED' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-                      }">${v.status}</span>
-                      <p class="text-xs text-slate-500 mt-0.5">📍 ${v.address}, ${v.district} • 🕒 ${v.openTime} - ${v.closeTime}</p>
-                    </div>
-                    <button onclick="app.openCreateCourtModal(${v.id})" class="px-3 py-1.5 rounded-xl bg-brand-700 text-white text-xs font-bold">
-                      + Thêm sân con
-                    </button>
-                  </div>
-
-                  <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    ${(v.courts || [])
-                      .map(
-                        (c) => `
-                      <div class="bg-white p-3.5 rounded-2xl border border-slate-200 flex items-center justify-between text-xs">
-                        <div>
-                          <div class="font-bold text-slate-800">${c.name} <span class="font-normal text-slate-400">(${c.courtType})</span></div>
-                          <div class="text-[11px] text-slate-500 mt-0.5">
-                            ${(c.priceRules || []).map((r) => `${r.startTime}-${r.endTime}: ${this.formatVNDShort(r.price)}`).join(' | ')}
-                          </div>
-                        </div>
-                        <div class="flex items-center gap-1.5">
-                          <button onclick="app.toggleCourtMaintenance(${c.id}, '${c.status}')" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold">
-                            ${c.status === 'ACTIVE' ? 'Bảo trì' : 'Mở lại'}
-                          </button>
-                          <button onclick="app.deleteOwnerCourt(${c.id})" class="px-2.5 py-1 rounded-lg bg-red-50 text-red-600 font-semibold">
-                            Xóa
-                          </button>
-                        </div>
-                      </div>
-                    `
-                      )
-                      .join('')}
-                  </div>
-                </div>
-              `
-                )
-                .join('')}
-            </div>
-          </div>
-
-          <!-- Bookings Table -->
-          <div class="bg-white rounded-3xl border border-slate-200/90 p-6 shadow-2xs">
-            <h2 class="text-base font-extrabold text-slate-900 mb-4">📋 Lịch Đặt Chờ Xử Lý</h2>
-            <div class="overflow-x-auto">
-              <table class="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr class="border-b border-slate-200 text-slate-400 uppercase">
-                    <th class="py-2.5 px-2">Mã đơn</th>
-                    <th class="py-2.5 px-2">Khách hàng</th>
-                    <th class="py-2.5 px-2">Sân con</th>
-                    <th class="py-2.5 px-2">Ngày & Giờ</th>
-                    <th class="py-2.5 px-2">Tổng tiền</th>
-                    <th class="py-2.5 px-2">Trạng thái</th>
-                    <th class="py-2.5 px-2 text-right">Thao tác</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-slate-100">
-                  ${bookings
-                    .map(
-                      (b) => `
-                    <tr class="hover:bg-slate-50">
-                      <td class="py-2.5 px-2 font-mono font-bold text-brand-800">${b.bookingCode}</td>
-                      <td class="py-2.5 px-2">
-                        <div class="font-bold text-slate-900">${b.user?.fullName || 'Khách hàng'}</div>
-                        <div class="text-slate-400 text-[11px]">${b.user?.phone || ''}</div>
-                      </td>
-                      <td class="py-2.5 px-2 font-semibold text-slate-800">${b.court?.name || ''}</td>
-                      <td class="py-2.5 px-2">${String(b.bookingDate).slice(0, 10)} <strong class="text-brand-800">${b.startTime}-${b.endTime}</strong></td>
-                      <td class="py-2.5 px-2 font-black">${this.formatVND(b.totalAmount)}</td>
-                      <td class="py-2.5 px-2">
-                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-800">${this.bookingStatusLabel(b.status)}</span>
-                        <div class="text-[10px] mt-0.5 ${
-                          b.payment?.status === 'PAID'
-                            ? 'text-emerald-700 font-bold'
-                            : b.payment?.status === 'REFUND_PENDING'
-                              ? 'text-amber-700 font-bold'
-                              : 'text-slate-500'
-                        }">
-                          ${(window.SZPaymentPolicy?.PAYMENT_STATUS_LABELS || {})[b.payment?.status || ''] || b.payment?.status || 'Chưa thanh toán'}
-                          • ${(window.SZPaymentPolicy?.PAYMENT_METHOD_LABELS || {})[b.payment?.paymentMethod || ''] || b.payment?.paymentMethod || ''}
-                        </div>
-                      </td>
-                      <td class="py-2.5 px-2 text-right space-x-1">
-                        ${
-                          b.payment?.status === 'PENDING' && b.status === 'PENDING'
-                            ? `<button onclick="app.adminConfirmPayment(${b.id})" class="px-2.5 py-1 rounded-lg bg-brand-700 text-white font-bold">Xác nhận đã thu tiền</button>`
-                            : ''
-                        }
-                        ${
-                          b.payment?.status === 'REFUND_PENDING'
-                            ? `<button onclick="app.adminConfirmRefund(${b.id})" class="px-2.5 py-1 rounded-lg bg-amber-500 text-white font-bold">Xác nhận hoàn tiền</button>`
-                            : ''
-                        }
-                      </td>
-                    </tr>
-                  `
-                    )
-                    .join('')}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-        </div>
-      `;
-    } catch (e) {
-      this.toast(e.message, 'error');
-    }
-  },
-
   async adminConfirmPayment(bookingId) {
     if (!confirm('Xác nhận đã thu đủ tiền của đơn này? Thao tác này sẽ chuyển đơn sang CONFIRMED.')) {
       return;
@@ -4268,7 +4089,7 @@ const app = {
         body: JSON.stringify({}),
       });
       this.toast('Đã xác nhận thanh toán và chuyển đơn sang CONFIRMED');
-      this.renderOwnerDashboard();
+      this.renderAdminDashboard();
     } catch (e) {
       this.toast(e.message, 'error');
     }
@@ -4281,7 +4102,7 @@ const app = {
     try {
       await api.request(`/payments/${bookingId}/refund/confirm`, { method: 'POST' });
       this.toast('Đã xác nhận hoàn tiền cho khách');
-      this.renderOwnerDashboard();
+      this.renderAdminDashboard();
     } catch (e) {
       this.toast(e.message, 'error');
     }
@@ -4295,18 +4116,18 @@ const app = {
         body: JSON.stringify({ status: nextStatus }),
       });
       this.toast(`Đã cập nhật trạng thái sân con sang ${nextStatus}`);
-      this.renderOwnerDashboard();
+      this.renderAdminDashboard();
     } catch (e) {
       this.toast(e.message, 'error');
     }
   },
 
-  async deleteOwnerCourt(courtId) {
+  async adminDeleteCourt(courtId) {
     if (!confirm('Bạn có chắc muốn xóa sân con này?')) return;
     try {
       await api.request(`/courts/${courtId}`, { method: 'DELETE' });
       this.toast('Đã xóa sân con thành công');
-      this.renderOwnerDashboard();
+      this.renderAdminDashboard();
     } catch (e) {
       this.toast(e.message, 'error');
     }
@@ -4388,14 +4209,14 @@ const app = {
       this.closeModal();
       this.toast('Đã tạo cụm sân mới thành công!');
       await this.loadInitialData();
-      this.renderOwnerDashboard();
+      this.renderAdminDashboard();
     } catch (e) {
       this.toast(e.message, 'error');
     }
   },
 
   openCreateCourtModal(defaultVenueId) {
-    const myVenues = (this.ownerVenues && this.ownerVenues.length > 0) ? this.ownerVenues : (this.venues || []);
+    const myVenues = (this.adminManagedVenues && this.adminManagedVenues.length > 0) ? this.adminManagedVenues : (this.venues || []);
     const venueOptionsHtml = myVenues
       .map(
         (v) =>
@@ -4465,7 +4286,7 @@ const app = {
       });
       this.closeModal();
       this.toast('Đã thêm sân con thành công!');
-      this.renderOwnerDashboard();
+      this.renderAdminDashboard();
     } catch (e) {
       this.toast(e.message, 'error');
     }
@@ -4476,27 +4297,38 @@ const app = {
     container.innerHTML = `<div class="max-w-7xl mx-auto px-4 py-10 text-center text-xs text-slate-400">Đang tải Admin Dashboard...</div>`;
 
     try {
-      const [statsRes, usersRes, venuesRes] = await Promise.all([
+      const [statsRes, usersRes, venuesRes, managedVenuesRes, bookingsRes] = await Promise.all([
         api.request('/admin/stats'),
         api.request('/admin/users'),
         api.request('/admin/venues'),
+        api.request('/venues/owner/me'),
+        api.request('/bookings/owner'),
       ]);
 
       const summary = statsRes.summary || {};
       const users = usersRes.users || [];
       const passwordMode = usersRes.passwordMode || 'PLAIN';
       const allVenues = venuesRes.venues || [];
+      const managedVenues = managedVenuesRes.venues || [];
+      this.adminManagedVenues = managedVenues;
+      const bookings = bookingsRes.bookings || [];
+      const totalCourts = managedVenues.reduce((sum, v) => sum + (v.courts?.length || 0), 0);
 
       container.innerHTML = `
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h1 class="text-2xl font-black text-slate-900">Quản Trị Hệ Thống (Admin)</h1>
-              <p class="text-xs text-slate-500 mt-1">Kiểm duyệt cụm sân mới, quản lý tài khoản, bật/tắt mã hóa mật khẩu SQL Server và giám sát hoạt động</p>
+              <p class="text-xs text-slate-500 mt-1">Quản lý cụm sân, sân con, lịch đặt thanh toán, kiểm duyệt cụm sân và tài khoản người dùng</p>
             </div>
-            <button onclick="app.navigate('owner')" class="px-4 py-2 rounded-xl bg-brand-700 hover:bg-brand-800 text-white text-xs font-bold shadow-xs shrink-0">
-              Quản lý cụm sân & doanh thu
-            </button>
+            <div class="flex gap-2 shrink-0">
+              <button onclick="app.openCreateVenueModal()" class="px-4 py-2 rounded-xl bg-brand-700 hover:bg-brand-800 text-white text-xs font-bold shadow-xs">
+                + Thêm Cụm Sân Mới
+              </button>
+              <button onclick="app.openCreateCourtModal(${managedVenues[0]?.id || ''})" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-black text-white text-xs font-bold">
+                + Thêm Sân Con
+              </button>
+            </div>
           </div>
 
           <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -4505,8 +4337,8 @@ const app = {
               <div class="text-xl font-black text-slate-900 mt-1">${summary.totalUsers || users.length}</div>
             </div>
             <div class="bg-white p-5 rounded-3xl border border-slate-200">
-              <span class="text-xs text-slate-500">Tổng Cụm sân</span>
-              <div class="text-xl font-black text-slate-900 mt-1">${summary.totalVenues || allVenues.length}</div>
+              <span class="text-xs text-slate-500">Cụm sân / Sân con</span>
+              <div class="text-xl font-black text-slate-900 mt-1">${summary.totalVenues || allVenues.length} / ${totalCourts} sân</div>
             </div>
             <div class="bg-white p-5 rounded-3xl border border-slate-200">
               <span class="text-xs text-slate-500">Chờ duyệt</span>
@@ -4515,6 +4347,121 @@ const app = {
             <div class="bg-white p-5 rounded-3xl border border-slate-200">
               <span class="text-xs text-slate-500">Doanh thu hệ thống</span>
               <div class="text-xl font-black text-brand-800 mt-1">${this.formatVND(summary.totalRevenue)}</div>
+            </div>
+          </div>
+
+          <!-- Bookings Table -->
+          <div class="bg-white rounded-3xl border border-slate-200/90 p-6 shadow-2xs">
+            <h2 class="text-base font-extrabold text-slate-900 mb-4">📋 Lịch Đặt & Xác Nhận Thanh Toán</h2>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr class="border-b border-slate-200 text-slate-400 uppercase">
+                    <th class="py-2.5 px-2">Mã đơn</th>
+                    <th class="py-2.5 px-2">Khách hàng</th>
+                    <th class="py-2.5 px-2">Sân con</th>
+                    <th class="py-2.5 px-2">Ngày & Giờ</th>
+                    <th class="py-2.5 px-2">Tổng tiền</th>
+                    <th class="py-2.5 px-2">Trạng thái</th>
+                    <th class="py-2.5 px-2 text-right">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                  ${bookings
+                    .map(
+                      (b) => `
+                    <tr class="hover:bg-slate-50">
+                      <td class="py-2.5 px-2 font-mono font-bold text-brand-800">${b.bookingCode}</td>
+                      <td class="py-2.5 px-2">
+                        <div class="font-bold text-slate-900">${b.user?.fullName || 'Khách hàng'}</div>
+                        <div class="text-slate-400 text-[11px]">${b.user?.phone || ''}</div>
+                      </td>
+                      <td class="py-2.5 px-2 font-semibold text-slate-800">${b.court?.name || ''}</td>
+                      <td class="py-2.5 px-2">${String(b.bookingDate).slice(0, 10)} <strong class="text-brand-800">${b.startTime}-${b.endTime}</strong></td>
+                      <td class="py-2.5 px-2 font-black">${this.formatVND(b.totalAmount)}</td>
+                      <td class="py-2.5 px-2">
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-800">${this.bookingStatusLabel(b.status)}</span>
+                        <div class="text-[10px] mt-0.5 ${
+                          b.payment?.status === 'PAID'
+                            ? 'text-emerald-700 font-bold'
+                            : b.payment?.status === 'REFUND_PENDING'
+                              ? 'text-amber-700 font-bold'
+                              : 'text-slate-500'
+                        }">
+                          ${(window.SZPaymentPolicy?.PAYMENT_STATUS_LABELS || {})[b.payment?.status || ''] || b.payment?.status || 'Chưa thanh toán'}
+                          • ${(window.SZPaymentPolicy?.PAYMENT_METHOD_LABELS || {})[b.payment?.paymentMethod || ''] || b.payment?.paymentMethod || ''}
+                        </div>
+                      </td>
+                      <td class="py-2.5 px-2 text-right space-x-1">
+                        ${
+                          b.payment?.status === 'PENDING' && b.status === 'PENDING'
+                            ? `<button onclick="app.adminConfirmPayment(${b.id})" class="px-2.5 py-1 rounded-lg bg-brand-700 text-white font-bold">Xác nhận đã thu tiền</button>`
+                            : ''
+                        }
+                        ${
+                          b.payment?.status === 'REFUND_PENDING'
+                            ? `<button onclick="app.adminConfirmRefund(${b.id})" class="px-2.5 py-1 rounded-lg bg-amber-500 text-white font-bold">Xác nhận hoàn tiền</button>`
+                            : ''
+                        }
+                      </td>
+                    </tr>
+                  `
+                    )
+                    .join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Venue & Courts Management -->
+          <div class="bg-white rounded-3xl border border-slate-200/90 p-6 shadow-2xs">
+            <h2 class="text-base font-extrabold text-slate-900 mb-4">Quản Lý Cụm Sân & Sân Con</h2>
+            <div class="space-y-4">
+              ${managedVenues
+                .map(
+                  (v) => `
+                <div class="p-4 rounded-2xl border border-slate-200 bg-slate-50/50">
+                  <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <div>
+                      <span class="font-extrabold text-sm text-slate-900">${v.name}</span>
+                      <span class="ml-2 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                        v.status === 'APPROVED' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                      }">${v.status}</span>
+                      <p class="text-xs text-slate-500 mt-0.5">📍 ${v.address}, ${v.district} • 🕒 ${v.openTime} - ${v.closeTime}</p>
+                    </div>
+                    <button onclick="app.openCreateCourtModal(${v.id})" class="px-3 py-1.5 rounded-xl bg-brand-700 text-white text-xs font-bold">
+                      + Thêm sân con
+                    </button>
+                  </div>
+
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    ${(v.courts || [])
+                      .map(
+                        (c) => `
+                      <div class="bg-white p-3.5 rounded-2xl border border-slate-200 flex items-center justify-between text-xs">
+                        <div>
+                          <div class="font-bold text-slate-800">${c.name} <span class="font-normal text-slate-400">(${c.courtType})</span></div>
+                          <div class="text-[11px] text-slate-500 mt-0.5">
+                            ${(c.priceRules || []).map((r) => `${r.startTime}-${r.endTime}: ${this.formatVNDShort(r.price)}`).join(' | ')}
+                          </div>
+                        </div>
+                        <div class="flex items-center gap-1.5">
+                          <button onclick="app.toggleCourtMaintenance(${c.id}, '${c.status}')" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold">
+                            ${c.status === 'ACTIVE' ? 'Bảo trì' : 'Mở lại'}
+                          </button>
+                          <button onclick="app.adminDeleteCourt(${c.id})" class="px-2.5 py-1 rounded-lg bg-red-50 text-red-600 font-semibold">
+                            Xóa
+                          </button>
+                        </div>
+                      </div>
+                    `
+                      )
+                      .join('')}
+                  </div>
+                </div>
+              `
+                )
+                .join('')}
             </div>
           </div>
 
@@ -5478,14 +5425,11 @@ const app = {
 
           <div class="mb-4 p-3 rounded-2xl bg-brand-50/70 border border-brand-200 text-xs">
             <div class="font-bold text-brand-900 mb-2">⚡ Đăng nhập nhanh tài khoản Demo:</div>
-            <div class="grid grid-cols-3 gap-2">
+            <div class="grid grid-cols-2 gap-2">
               <button onclick="app.quickDemoLogin('son.nguyen@gmail.com', 'password123')" class="py-1.5 px-2 rounded-xl bg-white hover:bg-brand-100 text-brand-800 font-bold border border-brand-200">
                 Khách hàng
               </button>
-              <button onclick="app.quickDemoLogin('epu.arena@gmail.com', 'password123')" class="py-1.5 px-2 rounded-xl bg-white hover:bg-amber-100 text-amber-800 font-bold border border-amber-200">
-                Admin cụm sân
-              </button>
-              <button onclick="app.quickDemoLogin('admin@sportzone.vn', 'password123')" class="py-1.5 px-2 rounded-xl bg-white hover:bg-sky-100 text-sky-800 font-bold border border-sky-200">
+              <button onclick="app.quickDemoLogin('thanh220906@gmail.com', '123456')" class="py-1.5 px-2 rounded-xl bg-white hover:bg-sky-100 text-sky-800 font-bold border border-sky-200">
                 Admin
               </button>
             </div>
@@ -5504,7 +5448,11 @@ const app = {
             <button onclick="app.submitLogin()" class="w-full py-2.5 rounded-xl bg-brand-700 hover:bg-brand-800 text-white font-bold text-xs shadow-xs">
               Đăng nhập ngay
             </button>
-            <p class="text-center text-slate-500 pt-2">
+            <div class="p-2.5 rounded-xl bg-emerald-50/80 border border-emerald-200 text-[11px] text-emerald-800 flex items-start gap-2">
+              <span class="shrink-0">🔐</span>
+              <span><strong>Bảo mật 2 lớp (2FA):</strong> Sau khi xác nhận Email/Mật khẩu hoặc Google, hệ thống sẽ gửi mã OTP 6 số về email của bạn để hoàn tất đăng nhập.</span>
+            </div>
+            <p class="text-center text-slate-500 pt-1">
               Chưa có tài khoản?
               <a href="#" onclick="app.openAuthModal('register'); return false;" class="text-brand-700 font-bold hover:underline">Đăng ký mới</a>
             </p>
@@ -5732,6 +5680,12 @@ const app = {
         method: 'POST',
         body: JSON.stringify(profile),
       });
+
+      if (res.requiresTwoFactor) {
+        this.renderTwoFactorLoginModal(res);
+        return;
+      }
+
       api.setAuth(res.token, res.user);
       this.closeModal();
       this.syncAuthUI();

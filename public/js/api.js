@@ -13,7 +13,7 @@ const { ROLES, isAdmin } = window.SZRoles;
 // Dữ liệu chuẩn đồng bộ với src/prisma/seed.js (dùng khi MySQL chưa bật)
 const INITIAL_FALLBACK_STATE = {
   users: [
-    { id: 1, fullName: 'Quản Trị Viên SportZone', email: 'admin@sportzone.vn', phone: '0901000001', password: 'password123', role: 'ADMIN', status: 'ACTIVE' },
+    { id: 1, fullName: 'Quản Trị Viên SportZone', email: 'thanh220906@gmail.com', phone: '0901000001', password: '123456', role: 'ADMIN', status: 'ACTIVE' },
     { id: 2, fullName: 'Quản Trị EPU Arena', email: 'epu.arena@gmail.com', phone: '0987654321', password: 'password123', role: 'ADMIN', status: 'ACTIVE' },
     { id: 3, fullName: 'Quản Trị CLB Hồ Tùng Mậu', email: 'hotungmau.badminton@gmail.com', phone: '0912345678', password: 'password123', role: 'ADMIN', status: 'ACTIVE' },
     { id: 4, fullName: 'Nguyễn Công Sơn', email: 'son.nguyen@gmail.com', phone: '0981031010', password: 'password123', role: 'CUSTOMER', status: 'ACTIVE' },
@@ -10320,6 +10320,15 @@ const api = {
     const [cleanPath, queryString] = path.split('?');
     const params = new URLSearchParams(queryString || '');
 
+    const buildFallbackTwoFactorResponse = async (targetUser) => {
+      const challenge = await issueFallbackOtp(db, targetUser, { enforceCooldown: false });
+      return {
+        requiresTwoFactor: true,
+        tempToken: `demo-2fa-${targetUser.id}`,
+        ...challenge,
+      };
+    };
+
     // 1. AUTH
     if (cleanPath === '/auth/login' && method === 'POST') {
       const user = db.users.find(
@@ -10330,17 +10339,7 @@ const api = {
       if (!user) throw new Error('Email hoặc mật khẩu không chính xác');
       if (user.status !== 'ACTIVE') throw new Error('Tài khoản đã bị khóa hoặc chưa kích hoạt');
 
-      if (user.twoFactorEnabled) {
-        const challenge = await issueFallbackOtp(db, user, { enforceCooldown: false });
-        return {
-          requiresTwoFactor: true,
-          tempToken: `demo-2fa-${user.id}`,
-          ...challenge,
-        };
-      }
-
-      const token = `demo-jwt-token-${user.id}`;
-      return { user, token };
+      return buildFallbackTwoFactorResponse(user);
     }
 
     if (cleanPath === '/auth/register' && method === 'POST') {
@@ -10354,7 +10353,7 @@ const api = {
         password: body.password,
         role: ROLES.CUSTOMER,
         status: 'ACTIVE',
-        twoFactorEnabled: false,
+        twoFactorEnabled: true,
       };
       db.users.push(newUser);
       saveFallbackDB(db);
@@ -10421,7 +10420,7 @@ const api = {
           role: ROLES.CUSTOMER,
           avatar: defaultAvatar,
           status: 'ACTIVE',
-          twoFactorEnabled: false,
+          twoFactorEnabled: true,
         };
         db.users.push(user);
         saveFallbackDB(db);
@@ -10433,7 +10432,7 @@ const api = {
         }
       }
 
-      return { user, token: `demo-jwt-token-${user.id}` };
+      return buildFallbackTwoFactorResponse(user);
     }
 
     if (cleanPath === '/auth/profile' && method === 'PUT') {
@@ -10466,7 +10465,6 @@ const api = {
     if (cleanPath === '/auth/2fa/verify-login' && method === 'POST') {
       const user = findFallbackPendingUser(db, body.tempToken);
       if (!user) throw new Error('Phiên xác minh 2FA không hợp lệ hoặc đã hết hạn');
-      if (!user.twoFactorEnabled) throw new Error('Tài khoản này chưa bật xác thực 2 lớp');
 
       await verifyFallbackOtp(db, user, body.otp);
 
@@ -10478,7 +10476,6 @@ const api = {
     if (cleanPath === '/auth/2fa/resend-login' && method === 'POST') {
       const user = findFallbackPendingUser(db, body.tempToken);
       if (!user) throw new Error('Phiên xác minh 2FA không hợp lệ hoặc đã hết hạn');
-      if (!user.twoFactorEnabled) throw new Error('Tài khoản này chưa bật xác thực 2 lớp');
 
       return issueFallbackOtp(db, user, { enforceCooldown: true });
     }

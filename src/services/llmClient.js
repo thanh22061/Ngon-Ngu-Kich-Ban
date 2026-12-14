@@ -166,7 +166,9 @@ function createLlmClient(config = {}) {
 
   async function chat({ system, messages, tools = [] }) {
     if (!apiKey) {
-      throw new Error('Chưa cấu hình LLM_API_KEY');
+      const err = new Error('Chưa cấu hình LLM_API_KEY');
+      err.code = 'MISSING_LLM_API_KEY';
+      throw err;
     }
     if (typeof fetchImpl !== 'function') {
       throw new Error('Môi trường không hỗ trợ fetch');

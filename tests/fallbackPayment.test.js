@@ -4,11 +4,17 @@ const { loadFallbackApi } = require('./helpers/loadFallbackApi');
 
 const TOMORROW = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
 
-async function login(api, email) {
-  const result = await api.handleFallback('/auth/login', {
+async function login(api, email, password = 'password123') {
+  const challenge = await api.handleFallback('/auth/login', {
     method: 'POST',
-    body: JSON.stringify({ email, password: 'password123' }),
+    body: JSON.stringify({ email, password }),
   });
+  const result = challenge.requiresTwoFactor
+    ? await api.handleFallback('/auth/2fa/verify-login', {
+        method: 'POST',
+        body: JSON.stringify({ tempToken: challenge.tempToken, otp: challenge.devOtp }),
+      })
+    : challenge;
   api.setAuth(result.token, result.user);
   return result.user;
 }
@@ -103,7 +109,7 @@ test('mock chỉ ADMIN được xác nhận thanh toán VietQR', async () => {
     /Chỉ ADMIN/
   );
 
-  await login(api, 'admin@sportzone.vn');
+  await login(api, 'thanh220906@gmail.com', '123456');
   const confirmed = await api.handleFallback(`/payments/${booking.id}/confirm`, { method: 'POST' });
   assert.equal(confirmed.payment.status, 'PAID');
   assert.equal(confirmed.booking.status, 'CONFIRMED');

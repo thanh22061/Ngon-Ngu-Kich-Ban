@@ -38,11 +38,14 @@ function createChatContext(options = {}) {
       return cachedCatalog;
     }
 
-    const [sports, venues, coupons] = await Promise.all([
+    const [sports, allVenues, coupons] = await Promise.all([
       db.sport.findMany({}),
-      db.venue.findMany({ where: { status: 'ACTIVE' } }).catch(() => db.venue.findMany({})),
+      db.venue.findMany({}).catch(() => []),
       db.coupon.findMany({ where: { isActive: true } }).catch(() => []),
     ]);
+    const venues = (allVenues || []).filter(
+      (v) => !v.status || v.status === 'APPROVED' || v.status === 'ACTIVE'
+    );
 
     const sportNames = (sports || []).map((s) => s.name).filter(Boolean);
     const districts = [...new Set((venues || []).map((v) => v.district).filter(Boolean))];

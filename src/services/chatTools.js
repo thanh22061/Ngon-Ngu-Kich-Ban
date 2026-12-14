@@ -115,34 +115,52 @@ function createChatTools(deps = {}) {
 
   async function executeTool(name, args = {}, { user } = {}) {
     if (name === 'searchVenues') {
-      const venues = await db.venue.findMany({ where: { status: 'ACTIVE' } });
+      const allVenues = await db.venue.findMany({});
+      const venues = (allVenues || []).filter(
+        (v) => !v.status || v.status === 'APPROVED' || v.status === 'ACTIVE'
+      );
+      const sports =
+        db.sport && typeof db.sport.findMany === 'function'
+          ? await db.sport.findMany({}).catch(() => [])
+          : [];
+      const sportMap = new Map((sports || []).map((s) => [Number(s.id), s]));
+
       const sportQ = args.sport ? String(args.sport).toLowerCase() : '';
       const districtQ = args.district ? String(args.district).toLowerCase() : '';
       const amenityQ = args.amenity ? String(args.amenity).toLowerCase() : '';
       const kwQ = args.keyword ? String(args.keyword).toLowerCase() : '';
 
-      const filtered = (venues || []).filter((v) => {
+      const filtered = venues.filter((v) => {
+        const sp = sportMap.get(Number(v.sportId));
+        const sportText = `${v.sportName || ''} ${sp?.name || ''} ${sp?.slug || ''}`.toLowerCase();
         if (districtQ && !String(v.district || '').toLowerCase().includes(districtQ)) return false;
         if (amenityQ && !String(v.amenities || '').toLowerCase().includes(amenityQ)) return false;
-        if (sportQ && !String(v.name || '').toLowerCase().includes(sportQ) && !String(v.sportName || '').toLowerCase().includes(sportQ)) {
+        if (sportQ && !String(v.name || '').toLowerCase().includes(sportQ) && !sportText.includes(sportQ)) {
           return false;
         }
         if (kwQ) {
-          const hay = `${v.name || ''} ${v.address || ''} ${v.district || ''}`.toLowerCase();
+          const hay = `${v.name || ''} ${v.address || ''} ${v.district || ''} ${sportText}`.toLowerCase();
           if (!hay.includes(kwQ)) return false;
         }
         return true;
       });
 
       return {
-        venues: filtered.slice(0, MAX_RESULTS).map((v) => ({
-          id: v.id,
-          name: v.name,
-          slug: v.slug,
-          district: v.district,
-          address: v.address,
-          link: `/#venue/${v.slug || v.id}`,
-        })),
+        venues: filtered.slice(0, MAX_RESULTS).map((v) => {
+          const sp = sportMap.get(Number(v.sportId));
+          return {
+            id: v.id,
+            name: v.name,
+            slug: v.slug,
+            sportName: sp?.name || v.sportName || '',
+            district: v.district,
+            address: v.address,
+            openTime: v.openTime,
+            closeTime: v.closeTime,
+            ratingAvg: v.ratingAvg,
+            link: `/#venue/${v.slug || v.id}`,
+          };
+        }),
       };
     }
 

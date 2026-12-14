@@ -73,5 +73,4 @@ Thiếu cấu hình VNPay thì hệ thống vẫn chạy với VietQR/tiền m�
 | Vai trò | Email | Mật khẩu |
 | :--- | :--- | :--- |
 | **Khách hàng (Customer)** | `son.nguyen@gmail.com` | `password123` |
-| **Quản trị viên (Admin)** | `admin@sportzone.vn` | `password123` |
-| **Quản trị viên cụm sân (Admin)** | `epu.arena@gmail.com` | `password123` |
+| **Quản trị viên (Admin)** | `thanh220906@gmail.com` | `123456` |

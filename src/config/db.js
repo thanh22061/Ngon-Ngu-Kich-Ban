@@ -218,6 +218,31 @@ const COLUMN_MAPS = {
   },
 };
 
+// Các cột timestamp được ghi xuống SQL Server theo giờ UTC qua sqlLiteral(Date).
+// SQL Server FOR JSON PATH trả DATETIME2 dạng "YYYY-MM-DDTHH:mm:ss" không có 'Z',
+// nên cần gắn hậu tố 'Z' khi đọc lên để tránh bị JS parse theo giờ địa phương (GMT+7).
+const UTC_TIMESTAMP_FIELDS = new Set([
+  'twoFactorOtpExpires',
+  'twoFactorOtpSentAt',
+  'holdExpiresAt',
+  'paidAt',
+  'refundedAt',
+  'cancelledAt',
+  'processedAt',
+  'replyAt',
+  'createdAt',
+  'updatedAt',
+]);
+
+const NAIVE_ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/;
+
+function normalizeSqlTimestamp(camelKey, value) {
+  if (UTC_TIMESTAMP_FIELDS.has(camelKey) && typeof value === 'string' && NAIVE_ISO_DATETIME_RE.test(value)) {
+    return `${value}Z`;
+  }
+  return value;
+}
+
 function rowToCamel(table, row) {
   const map = COLUMN_MAPS[table] || {};
   const reverseMap = {};
@@ -227,7 +252,7 @@ function rowToCamel(table, row) {
   const out = {};
   for (const [k, v] of Object.entries(row)) {
     const camelKey = reverseMap[k] || k;
-    out[camelKey] = v;
+    out[camelKey] = normalizeSqlTimestamp(camelKey, v);
   }
   return out;
 }
@@ -807,5 +832,6 @@ sqlServerDb.executeRaw = runTSQL;
 sqlServerDb.sqlLiteral = sqlLiteral;
 sqlServerDb.COLUMN_MAPS = COLUMN_MAPS;
 sqlServerDb.runTSQL = runTSQL;
+sqlServerDb.rowToCamel = rowToCamel;
 
 module.exports = sqlServerDb;

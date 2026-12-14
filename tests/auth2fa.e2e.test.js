@@ -118,28 +118,9 @@ test('full Email OTP 2FA HTTP round trip on the Express app', async () => {
     assert.equal(register.status, 201);
     const sessionToken = register.body.data.token;
     assert.ok(sessionToken);
-    assert.equal(register.body.data.user.twoFactorEnabled, false);
+    assert.equal(register.body.data.user.twoFactorEnabled, true);
 
-    // 2. Request OTP to enable 2FA
-    const enableRequest = await httpRequest(baseUrl, '/auth/2fa/enable/request', {
-      method: 'POST',
-      token: sessionToken,
-    });
-    assert.equal(enableRequest.status, 200);
-    assert.equal(enableRequest.body.data.deliveryMode, 'DEV_PREVIEW');
-    assert.match(enableRequest.body.data.devOtp, /^\d{6}$/);
-    assert.match(enableRequest.body.data.emailMasked, /^e2\*\*\*@example\.com$/);
-
-    // 3. Confirm the OTP and flip twoFactorEnabled on
-    const enableConfirm = await httpRequest(baseUrl, '/auth/2fa/enable/confirm', {
-      method: 'POST',
-      token: sessionToken,
-      body: { otp: enableRequest.body.data.devOtp },
-    });
-    assert.equal(enableConfirm.status, 200);
-    assert.equal(enableConfirm.body.data.user.twoFactorEnabled, true);
-
-    // 4. Password login now returns a pending 2FA challenge, not a session token
+    // 2. Password login requires Email OTP immediately after registration
     const login = await httpRequest(baseUrl, '/auth/login', {
       method: 'POST',
       body: { email: 'e2e.2fa@example.com', password: 'password123' },
@@ -149,26 +130,27 @@ test('full Email OTP 2FA HTTP round trip on the Express app', async () => {
     assert.equal(login.body.data.token, undefined);
     assert.ok(login.body.data.tempToken);
     assert.match(login.body.data.devOtp, /^\d{6}$/);
+    assert.match(login.body.data.emailMasked, /^e2\*\*\*@example\.com$/);
 
-    // 5. tempToken must never pass the authenticate middleware
+    // 3. tempToken must never pass the authenticate middleware
     const meWithTempToken = await httpRequest(baseUrl, '/auth/me', { token: login.body.data.tempToken });
     assert.equal(meWithTempToken.status, 401);
 
-    // 6. A normal session JWT must not be accepted as tempToken
+    // 4. A normal session JWT must not be accepted as tempToken
     const badVerify = await httpRequest(baseUrl, '/auth/2fa/verify-login', {
       method: 'POST',
       body: { tempToken: sessionToken, otp: login.body.data.devOtp },
     });
     assert.equal(badVerify.status, 401);
 
-    // 7. Resend immediately is blocked by the 60s cooldown
+    // 5. Resend immediately is blocked by the 60s cooldown
     const resend = await httpRequest(baseUrl, '/auth/2fa/resend-login', {
       method: 'POST',
       body: { tempToken: login.body.data.tempToken },
     });
     assert.equal(resend.status, 429);
 
-    // 8. Verify the OTP and receive a real session JWT
+    // 6. Verify the OTP and receive a real session JWT
     const verify = await httpRequest(baseUrl, '/auth/2fa/verify-login', {
       method: 'POST',
       body: { tempToken: login.body.data.tempToken, otp: login.body.data.devOtp },
@@ -177,12 +159,57 @@ test('full Email OTP 2FA HTTP round trip on the Express app', async () => {
     assert.ok(verify.body.data.token);
     assert.equal(verify.body.data.user.twoFactorEnabled, true);
 
-    // 9. The issued JWT can access protected routes
+    // 7. The issued JWT can access protected routes
     const me = await httpRequest(baseUrl, '/auth/me', { token: verify.body.data.token });
     assert.equal(me.status, 200);
     assert.equal(me.body.data.user.email, 'e2e.2fa@example.com');
 
-    // 10. Disable 2FA with the correct password
+    // 8. Google login also requires Email OTP sent to the Google email
+    const originalFetch = global.fetch;
+    global.fetch = async (url, options) => {
+      if (String(url).includes('oauth2/v3/userinfo')) {
+        return {
+          ok: true,
+          async json() {
+            return {
+              email: 'google.2fa@gmail.com',
+              email_verified: true,
+              name: 'Google Two Factor',
+              picture: 'https://example.com/g.png',
+            };
+          },
+        };
+      }
+      return originalFetch(url, options);
+    };
+
+    try {
+      const googleLoginRes = await httpRequest(baseUrl, '/auth/google', {
+        method: 'POST',
+        body: { accessToken: 'valid-google-token' },
+      });
+      assert.equal(googleLoginRes.status, 200);
+      assert.equal(googleLoginRes.body.data.requiresTwoFactor, true);
+      assert.equal(googleLoginRes.body.data.token, undefined);
+      assert.ok(googleLoginRes.body.data.tempToken);
+      assert.match(googleLoginRes.body.data.devOtp, /^\d{6}$/);
+      assert.match(googleLoginRes.body.data.emailMasked, /^go\*\*\*@gmail\.com$/);
+
+      const verifyGoogle = await httpRequest(baseUrl, '/auth/2fa/verify-login', {
+        method: 'POST',
+        body: {
+          tempToken: googleLoginRes.body.data.tempToken,
+          otp: googleLoginRes.body.data.devOtp,
+        },
+      });
+      assert.equal(verifyGoogle.status, 200);
+      assert.ok(verifyGoogle.body.data.token);
+      assert.equal(verifyGoogle.body.data.user.email, 'google.2fa@gmail.com');
+    } finally {
+      global.fetch = originalFetch;
+    }
+
+    // 9. Even if twoFactorEnabled is toggled off, login still enforces Email OTP
     const disable = await httpRequest(baseUrl, '/auth/2fa/disable', {
       method: 'POST',
       token: verify.body.data.token,
@@ -191,14 +218,13 @@ test('full Email OTP 2FA HTTP round trip on the Express app', async () => {
     assert.equal(disable.status, 200);
     assert.equal(disable.body.data.user.twoFactorEnabled, false);
 
-    // 11. The next login skips the OTP challenge
     const loginAfterDisable = await httpRequest(baseUrl, '/auth/login', {
       method: 'POST',
       body: { email: 'e2e.2fa@example.com', password: 'password123' },
     });
     assert.equal(loginAfterDisable.status, 200);
-    assert.ok(loginAfterDisable.body.data.token);
-    assert.equal(loginAfterDisable.body.data.requiresTwoFactor, undefined);
+    assert.equal(loginAfterDisable.body.data.requiresTwoFactor, true);
+    assert.equal(loginAfterDisable.body.data.token, undefined);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

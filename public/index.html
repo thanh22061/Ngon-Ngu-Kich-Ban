@@ -115,11 +115,6 @@
           Lịch đặt của tôi
         </button>
 
-        <button onclick="app.handlePartnerClick()" id="nav-partner-link"
-          class="hidden sm:inline-flex items-center text-xs font-medium text-slate-600 hover:text-[#15803d] transition">
-          Dành cho đối tác
-        </button>
-
         <span class="hidden sm:inline-block h-4 w-[1px] bg-slate-200"></span>
 
         <!-- Notification Bell (Logged in) -->
@@ -244,11 +239,9 @@
         </div>
 
         <div class="md:col-span-3 space-y-2.5 text-xs">
-          <h4 class="font-bold text-white mb-3">Dành cho đối tác</h4>
-          <p><a href="#" onclick="app.handlePartnerClick(); return false;"
-              class="text-slate-400 hover:text-white transition">Đăng nhập quản trị</a></p>
-          <p><a href="#" onclick="app.handlePartnerClick(); return false;"
-              class="text-slate-400 hover:text-white transition">Giải pháp quản lý</a></p>
+          <h4 class="font-bold text-white mb-3">Hỗ trợ</h4>
+          <p><a href="#" onclick="app.scrollToSection('faq-section'); return false;"
+              class="text-slate-400 hover:text-white transition">Câu hỏi thường gặp</a></p>
           <p class="text-slate-400">Hỗ trợ 07:00 – 23:00 mỗi ngày</p>
           <p class="text-slate-400">Trung tâm trợ giúp</p>
         </div>

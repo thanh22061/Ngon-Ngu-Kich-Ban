@@ -43,8 +43,10 @@
         <div id="sz-chat-sessions" style="display:flex;gap:6px;overflow-x:auto;padding:6px 10px;background:#f8fafc;border-bottom:1px solid #e2e8f0;"></div>
         <div id="sz-chat-messages" style="flex:1;overflow-y:auto;padding:12px;font-size:14px;line-height:1.45;"></div>
         <div id="sz-chat-quick" style="padding:6px 10px;display:flex;gap:6px;flex-wrap:wrap;border-top:1px solid #f1f5f9;">
-          <button type="button" class="sz-quick-btn" data-q="Tìm sân bóng đá gần Quận 1" style="font-size:11px;padding:4px 8px;border:1px solid #cbd5e1;border-radius:999px;background:#fff;cursor:pointer;">Tìm sân Quận 1</button>
+          <button type="button" class="sz-quick-btn" data-q="Tìm sân cầu lông Cầu Giấy" style="font-size:11px;padding:4px 8px;border:1px solid #cbd5e1;border-radius:999px;background:#fff;cursor:pointer;">Cầu lông Cầu Giấy</button>
+          <button type="button" class="sz-quick-btn" data-q="Tìm sân pickleball" style="font-size:11px;padding:4px 8px;border:1px solid #cbd5e1;border-radius:999px;background:#fff;cursor:pointer;">Sân Pickleball</button>
           <button type="button" class="sz-quick-btn" data-q="Chính sách hủy và hoàn tiền?" style="font-size:11px;padding:4px 8px;border:1px solid #cbd5e1;border-radius:999px;background:#fff;cursor:pointer;">Chính sách hủy</button>
+          <button type="button" class="sz-quick-btn" data-q="Mã giảm giá hiện có?" style="font-size:11px;padding:4px 8px;border:1px solid #cbd5e1;border-radius:999px;background:#fff;cursor:pointer;">Mã giảm giá</button>
         </div>
         <form id="sz-chat-form" style="display:flex;padding:8px;border-top:1px solid #e2e8f0;gap:6px;">
           <input id="sz-chat-input" type="text" placeholder="Hỏi về sân, giá, giờ trống..." maxlength="1000" style="flex:1;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;" />
@@ -67,13 +69,27 @@
     let currentSessionId = null;
     let isSending = false;
 
+    let skipAuthHeader = false;
+
     function authHeaders() {
-      const token = localStorage.getItem('token') || localStorage.getItem('accessToken');
+      if (skipAuthHeader) return { 'Content-Type': 'application/json' };
+      const token =
+        localStorage.getItem('sportzone_token') ||
+        localStorage.getItem('token') ||
+        localStorage.getItem('accessToken');
       return token ? { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json' };
     }
 
     async function apiCall(url, opts = {}) {
-      const res = await fetch(url, { ...opts, credentials: 'include', headers: { ...authHeaders(), ...(opts.headers || {}) } });
+      const headers = { ...authHeaders(), ...(opts.headers || {}) };
+      let res = await fetch(url, { ...opts, credentials: 'include', headers });
+      if (res.status === 401 && headers.Authorization) {
+        // Token cũ/offline không hợp lệ -> chuyển sang phiên khách vãng lai bằng cookie
+        skipAuthHeader = true;
+        const retryHeaders = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+        delete retryHeaders.Authorization;
+        res = await fetch(url, { ...opts, credentials: 'include', headers: retryHeaders });
+      }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         const err = new Error(data.message || `HTTP_${res.status}`);
@@ -108,7 +124,7 @@
       messagesEl.scrollTop = messagesEl.scrollHeight;
     }
 
-    async function loadSessions() {
+    async function loadSessions(allowCreate = true) {
       try {
         const list = await apiCall('/api/v1/chat/sessions');
         sessionsEl.innerHTML = '';
@@ -122,11 +138,11 @@
         }
         if (!currentSessionId && list.length > 0) {
           await selectSession(list[0].id);
-        } else if (list.length === 0) {
+        } else if (list.length === 0 && allowCreate) {
           await createNewSession();
         }
-      } catch {
-        messagesEl.innerHTML = '<div style="color:#64748b;text-align:center;padding:20px;">Chatbot cần kết nối server</div>';
+      } catch (err) {
+        messagesEl.innerHTML = `<div style="color:#64748b;text-align:center;padding:20px;">${escapeHtml(err?.message || 'Chatbot cần kết nối server')}</div>`;
       }
     }
 
@@ -134,15 +150,21 @@
       const s = await apiCall('/api/v1/chat/sessions', { method: 'POST', body: '{}' });
       currentSessionId = s.id;
       messagesEl.innerHTML = '';
-      await loadSessions();
+      appendMsg('assistant', 'Chào bạn! Mình là **Trợ lý SportZone**. Bạn cần tìm sân, xem chính sách hoàn hủy hay mã giảm giá?');
+      await loadSessions(false);
     }
 
     async function selectSession(id) {
       currentSessionId = id;
       const detail = await apiCall(`/api/v1/chat/sessions/${id}`);
       messagesEl.innerHTML = '';
-      for (const m of detail.messages || []) {
-        appendMsg(m.role, m.content);
+      const msgs = detail.messages || [];
+      if (msgs.length === 0) {
+        appendMsg('assistant', 'Chào bạn! Mình là **Trợ lý SportZone**. Bạn cần tìm sân, xem chính sách hoàn hủy hay mã giảm giá?');
+      } else {
+        for (const m of msgs) {
+          appendMsg(m.role, m.content);
+        }
       }
     }
 
@@ -184,6 +206,17 @@
     };
     root.querySelectorAll('.sz-quick-btn').forEach((btn) => {
       btn.onclick = () => submitMessage(btn.getAttribute('data-q'));
+    });
+    messagesEl.addEventListener('click', (e) => {
+      const link = e.target.closest('a.sz-chat-link');
+      if (!link) return;
+      const href = link.getAttribute('href') || '';
+      const match = href.match(/^\/#venue\/(.+)$/);
+      if (match && typeof app !== 'undefined' && typeof app.navigate === 'function') {
+        e.preventDefault();
+        app.navigate('venue-detail', match[1]);
+        panel.style.display = 'none';
+      }
     });
   }
 

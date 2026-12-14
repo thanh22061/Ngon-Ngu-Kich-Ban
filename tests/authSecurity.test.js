@@ -2,6 +2,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 process.env.NODE_ENV = 'development';
+process.env.SMTP_HOST = '';
+process.env.SMTP_USER = '';
+process.env.SMTP_PASS = '';
 delete process.env.GOOGLE_CLIENT_ID;
 
 const dbPath = require.resolve('../src/config/db');
@@ -238,6 +241,9 @@ test('googleLogin uses the verified access-token email, not the body email', asy
     assert.equal(error, null);
     assert.equal(res.statusCode, 200);
     assert.equal(createdUser.email, 'verified@gmail.com');
+    assert.equal(res.body.data.requiresTwoFactor, true);
+    assert.ok(res.body.data.tempToken);
+    assert.equal(res.body.data.token, undefined);
   } finally {
     global.fetch = originalFetch;
   }

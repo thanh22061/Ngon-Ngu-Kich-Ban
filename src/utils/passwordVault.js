@@ -7,7 +7,7 @@ const VAULT_PATH = path.join(__dirname, '../data/password_vault.json');
 const DEFAULT_VAULT = {
   mode: 'BCRYPT',
   passwords: {
-    'admin@sportzone.vn': 'password123',
+    'thanh220906@gmail.com': '123456',
     'epu.arena@gmail.com': 'password123',
     'hotungmau.badminton@gmail.com': 'password123',
     'son.nguyen@gmail.com': 'password123',

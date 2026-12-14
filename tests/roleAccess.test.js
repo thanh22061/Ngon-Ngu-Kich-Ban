@@ -122,3 +122,14 @@ test('đăng ký không cho gán role ADMIN/OWNER', () => {
     assert.equal(error?.statusCode, 400);
   }
 });
+
+test('frontend không còn chức năng Admin cụm sân tách riêng khỏi Admin', () => {
+  const appJs = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
+
+  assert.doesNotMatch(appJs, /Admin cụm sân/);
+  assert.doesNotMatch(appJs, /renderOwnerDashboard/);
+  assert.doesNotMatch(appJs, /navigate\(['"]owner['"]\)/);
+  assert.doesNotMatch(appJs, /handlePartnerClick/);
+  assert.doesNotMatch(indexHtml, /handlePartnerClick|nav-partner-link|Dành cho đối tác/);
+});

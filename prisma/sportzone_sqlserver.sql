@@ -304,8 +304,7 @@ BEGIN
     DECLARE @pwd VARCHAR(255) = 'password123';
 
     INSERT INTO [dbo].[users] ([role_id], [full_name], [email], [phone], [password], [status]) VALUES
-    (2, N'Quản Trị Viên SportZone', 'admin@sportzone.vn', '0901000001', @pwd, 'ACTIVE'),
-    (2, N'Quản Trị EPU Arena', 'epu.arena@gmail.com', '0987654321', @pwd, 'ACTIVE'),
+    (2, N'Quản Trị Viên SportZone', 'thanh220906@gmail.com', '0901000001', '123456', 'ACTIVE'),
     (2, N'Quản Trị CLB Hồ Tùng Mậu', 'hotungmau.badminton@gmail.com', '0912345678', @pwd, 'ACTIVE'),
     (1, N'Nguyễn Công Sơn', 'son.nguyen@gmail.com', '0981031010', @pwd, 'ACTIVE'),
     (1, N'Nguyễn Văn Quang', 'quang.nguyen@gmail.com', '0981031020', @pwd, 'ACTIVE');

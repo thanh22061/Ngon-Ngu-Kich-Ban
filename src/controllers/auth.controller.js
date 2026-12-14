@@ -84,6 +84,24 @@ async function issueAndSendOtp(user, purpose, { enforceCooldown = false } = {}) 
   };
 }
 
+/**
+ * Phát hành thử thách OTP 2FA qua email (dùng chung cho đăng nhập Email và Google)
+ */
+async function respondWithTwoFactorChallenge(res, user) {
+  const challenge = await issueAndSendOtp(user, 'LOGIN', { enforceCooldown: false });
+  const tempToken = twoFactor.signPendingToken(user.id);
+
+  return ApiResponse.success(
+    res,
+    {
+      requiresTwoFactor: true,
+      tempToken,
+      ...challenge,
+    },
+    'Vui lòng nhập mã OTP 6 số đã gửi về email để hoàn tất đăng nhập'
+  );
+}
+
 async function verifyStoredOtp(user, otp) {
   const cleanedOtp = String(otp || '').trim();
   if (!/^\d{6}$/.test(cleanedOtp)) {
@@ -147,6 +165,7 @@ async function register(req, res, next) {
         password: storedPassword,
         roleId: roleRecord.id,
         status: 'ACTIVE',
+        twoFactorEnabled: true,
       },
       include: { role: true },
     });
@@ -197,27 +216,8 @@ async function login(req, res, next) {
       return next(ApiError.unauthorized('Tài khoản đã bị khóa hoặc chưa kích hoạt'));
     }
 
-    if (user.twoFactorEnabled) {
-      const challenge = await issueAndSendOtp(user, 'LOGIN', { enforceCooldown: false });
-      const tempToken = twoFactor.signPendingToken(user.id);
-
-      return ApiResponse.success(
-        res,
-        {
-          requiresTwoFactor: true,
-          tempToken,
-          ...challenge,
-        },
-        'Vui lòng nhập mã OTP 6 số đã gửi về email để hoàn tất đăng nhập'
-      );
-    }
-
-    const token = signToken(user.id);
-
-    return ApiResponse.success(res, {
-      user: sanitizeUser(user),
-      token,
-    }, 'Đăng nhập thành công');
+    // Bắt buộc xác thực 2 lớp bằng OTP gửi về email đã đăng ký
+    return await respondWithTwoFactorChallenge(res, user);
   } catch (error) {
     next(error);
   }
@@ -435,6 +435,7 @@ async function googleLogin(req, res, next) {
           avatar: avatarUrl,
           roleId: roleRecord.id,
           status: 'ACTIVE',
+          twoFactorEnabled: true,
         },
         include: { role: true },
       });
@@ -451,18 +452,8 @@ async function googleLogin(req, res, next) {
       }
     }
 
-    const token = signToken(user.id);
-
-    return ApiResponse.success(
-      res,
-      {
-        user: sanitizeUser(user, {
-          avatar: user.avatar || avatarUrl,
-        }),
-        token,
-      },
-      'Đăng nhập bằng Google thành công'
-    );
+    // Bắt buộc xác thực 2 lớp bằng OTP gửi về email Google vừa đăng nhập
+    return await respondWithTwoFactorChallenge(res, user);
   } catch (error) {
     next(error);
   }
@@ -518,10 +509,6 @@ async function resendTwoFactorLogin(req, res, next) {
 
     if (!user || user.status === 'BANNED' || user.status === 'INACTIVE') {
       return next(ApiError.unauthorized('Tài khoản không tồn tại hoặc đã bị khóa'));
-    }
-
-    if (!user.twoFactorEnabled) {
-      return next(ApiError.badRequest('Tài khoản này chưa bật xác thực 2 lớp'));
     }
 
     const challenge = await issueAndSendOtp(user, 'LOGIN', { enforceCooldown: true });
