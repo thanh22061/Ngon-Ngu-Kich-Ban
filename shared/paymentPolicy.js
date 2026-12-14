@@ -30,7 +30,21 @@
     CASH: 'CASH',
   });
 
-  const HOLD_MINUTES = 15;
+  const DEFAULT_HOLD_MINUTES = 10;
+
+  /**
+   * Đọc từ env ở backend, mặc định 10 phút. Trình duyệt không có `process`
+   * nên luôn dùng giá trị mặc định; server trả holdMinutes trong quote/availability
+   * để UI hiển thị đúng cấu hình thực tế.
+   */
+  function readHoldMinutes() {
+    if (typeof process === 'undefined' || !process.env) return DEFAULT_HOLD_MINUTES;
+    const parsed = Number(process.env.HOLD_MINUTES);
+    if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_HOLD_MINUTES;
+    return Math.round(parsed);
+  }
+
+  const HOLD_MINUTES = readHoldMinutes();
   const REFUND_MIN_HOURS = 2;
   const MS_PER_HOUR = 60 * 60 * 1000;
   // Múi giờ nghiệp vụ khai báo một lần ở shared/pricing.js.
@@ -49,7 +63,8 @@
 
   const PAYMENT_TRANSITIONS = Object.freeze({
     [PAYMENT_STATUS.PENDING]: [PAYMENT_STATUS.PAID, PAYMENT_STATUS.FAILED],
-    [PAYMENT_STATUS.FAILED]: [PAYMENT_STATUS.PENDING],
+    // FAILED -> PAID: khách hoàn tất thanh toán muộn sau khi phiên trước lỗi/hết hạn.
+    [PAYMENT_STATUS.FAILED]: [PAYMENT_STATUS.PENDING, PAYMENT_STATUS.PAID],
     [PAYMENT_STATUS.PAID]: [PAYMENT_STATUS.REFUND_PENDING],
     [PAYMENT_STATUS.REFUND_PENDING]: [PAYMENT_STATUS.REFUNDED],
     [PAYMENT_STATUS.REFUNDED]: [],
@@ -87,6 +102,22 @@
 
   function canTransitionPayment(from, to) {
     return canTransition(PAYMENT_TRANSITIONS, from, to);
+  }
+
+  /**
+   * Danh sách trạng thái nguồn được phép đi tới `to`, suy ra từ bảng chuyển.
+   * Service dùng danh sách này cho UPDATE ... WHERE status IN (...) thay vì hard-code.
+   */
+  function sourcesForTransition(map, to) {
+    return Object.keys(map).filter((from) => canTransition(map, from, to));
+  }
+
+  function bookingSourcesFor(to) {
+    return sourcesForTransition(BOOKING_TRANSITIONS, to);
+  }
+
+  function paymentSourcesFor(to) {
+    return sourcesForTransition(PAYMENT_TRANSITIONS, to);
   }
 
   function isValidPaymentMethod(method) {
@@ -165,6 +196,7 @@
     BOOKING_STATUS,
     PAYMENT_STATUS,
     PAYMENT_METHOD,
+    DEFAULT_HOLD_MINUTES,
     HOLD_MINUTES,
     REFUND_MIN_HOURS,
     BOOKING_TRANSITIONS,
@@ -174,6 +206,8 @@
     PAYMENT_METHOD_LABELS,
     canTransitionBooking,
     canTransitionPayment,
+    bookingSourcesFor,
+    paymentSourcesFor,
     isValidPaymentMethod,
     requiresAdminConfirm,
     isHoldExpired,

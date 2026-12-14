@@ -10138,15 +10138,25 @@ function expireFallbackBookings(db) {
   let changed = false;
   const now = Date.now();
   db.bookings.forEach((b) => {
-    if (b.status === 'PENDING' && policy.isHoldExpired(b.holdExpiresAt, new Date(now))) {
-      b.status = 'EXPIRED';
-      if (b.payment && b.payment.status === 'PENDING') {
-        b.payment.status = 'FAILED';
+    if (
+      b.status === policy.BOOKING_STATUS.PENDING &&
+      policy.isHoldExpired(b.holdExpiresAt, new Date(now))
+    ) {
+      b.status = policy.BOOKING_STATUS.EXPIRED;
+      if (b.payment && b.payment.status === policy.PAYMENT_STATUS.PENDING) {
+        b.payment.status = policy.PAYMENT_STATUS.FAILED;
       }
       changed = true;
     }
   });
   return changed;
+}
+
+/** Trừ lượt coupon khi thanh toán thành công (cùng quy tắc với paymentService.markPaid). */
+function consumeFallbackCoupon(db, booking) {
+  if (!booking.couponCode) return;
+  const coupon = db.coupons.find((c) => c.code === booking.couponCode);
+  if (coupon) coupon.usedCount = Number(coupon.usedCount || 0) + 1;
 }
 
 /**
@@ -10820,10 +10830,7 @@ const api = {
         },
       };
 
-      if (quote.couponCode) {
-        const coupon = db.coupons.find((c) => c.code === quote.couponCode);
-        if (coupon) coupon.usedCount = Number(coupon.usedCount || 0) + 1;
-      }
+      // Coupon chỉ bị trừ lượt khi thanh toán thành công, giống backend markPaid.
 
       db.bookings.unshift(newBooking);
       db.notifications.unshift({
@@ -10879,6 +10886,7 @@ const api = {
         throw new Error('Đơn đặt sân không ở trạng thái có thể hủy');
       }
       const payment = booking.payment || {};
+      const wasPaid = payment.status === policy.PAYMENT_STATUS.PAID;
       const paidAmount = Number(payment.paidAmount || 0);
       const refund = policy.calculateRefund({
         paidAmount,
@@ -10898,7 +10906,8 @@ const api = {
       } else if (payment && payment.status === policy.PAYMENT_STATUS.REFUND_PENDING) {
         payment.refundAmount = refund.refundAmount;
       }
-      if (booking.couponCode) {
+      // Chỉ hoàn lượt coupon nếu đơn đã thanh toán (lượt đã bị trừ khi xác nhận thanh toán).
+      if (wasPaid && booking.couponCode) {
         const coupon = db.coupons.find((c) => c.code === booking.couponCode);
         if (coupon) coupon.usedCount = Math.max(0, Number(coupon.usedCount || 1) - 1);
       }
@@ -10925,6 +10934,7 @@ const api = {
       booking.payment.paidAt = new Date().toISOString();
       booking.status = policy.BOOKING_STATUS.CONFIRMED;
       booking.holdExpiresAt = null;
+      consumeFallbackCoupon(db, booking);
       saveFallbackDB(db);
       const code = encodeURIComponent(booking.bookingCode);
       return {
@@ -10969,6 +10979,7 @@ const api = {
       booking.payment.paidAt = new Date().toISOString();
       booking.status = policy.BOOKING_STATUS.CONFIRMED;
       booking.holdExpiresAt = null;
+      consumeFallbackCoupon(db, booking);
       saveFallbackDB(db);
       return { booking: hydrateBooking(db, booking), payment: booking.payment };
     }

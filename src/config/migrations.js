@@ -99,8 +99,9 @@ const PAYMENT_REWRITE_SQL = `
       CONVERT(DATETIME2, CONCAT(CONVERT(VARCHAR(10), booking_date, 120), 'T', start_time, ':00')))
     WHERE start_at IS NULL;
 
+    /* Mặc định mới của HOLD_MINUTES là 10; đơn cũ thiếu hạn giữ chỗ dùng cùng mốc. */
     UPDATE dbo.bookings
-    SET hold_expires_at = DATEADD(MINUTE, 15, created_at)
+    SET hold_expires_at = DATEADD(MINUTE, 10, created_at)
     WHERE status = 'PENDING' AND hold_expires_at IS NULL;
 
     UPDATE dbo.bookings SET status = 'CANCELLED' WHERE status = 'REJECTED';

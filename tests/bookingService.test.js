@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const bookingService = require('../src/services/bookingService');
+const paymentService = require('../src/services/paymentService');
 const policy = require('../shared/paymentPolicy');
 const { createFakeDb, createFakeHelpers } = require('./helpers/fakeDb');
 
@@ -169,7 +170,7 @@ test('quote áp mã giảm cố định lớn hơn tổng: tổng về 0, không
   assert.equal(quote.totalAmount, 0);
 });
 
-test('tạo booking sinh slot 30 phút, payment PENDING, lưu giá gốc/giảm/tổng và giữ chỗ 15 phút', async () => {
+test('tạo booking sinh slot 30 phút, payment PENDING, lưu giá gốc/giảm/tổng và giữ chỗ 10 phút', async () => {
   const { db, deps } = context();
   const result = await bookingService.createBooking(
     {
@@ -284,6 +285,156 @@ test('khách khác chủ đơn không được hủy', async () => {
     () => bookingService.cancelBooking(booking.id, { id: 2, role: 'CUSTOMER' }, null, ctx.deps),
     (error) => error.statusCode === 403
   );
+});
+
+test('hai request song song cùng slot: một thành công, một 409', async () => {
+  const { db, deps } = context();
+  const input = {
+    userId: 1,
+    courtId: 1,
+    bookingDate: DATE,
+    startTime: '19:00',
+    endTime: '20:00',
+  };
+
+  const results = await Promise.allSettled([
+    bookingService.createBooking(input, deps),
+    bookingService.createBooking(input, deps),
+  ]);
+
+  const ok = results.filter((result) => result.status === 'fulfilled');
+  const failed = results.filter((result) => result.status === 'rejected');
+  assert.equal(ok.length, 1);
+  assert.equal(failed.length, 1);
+  assert.equal(failed[0].reason.statusCode, 409);
+  assert.equal(db.tables.bookings.length, 1);
+  assert.equal(db.tables.booking_slots.length, 2);
+});
+
+test('đơn PENDING quá hạn được nhả slot lười ngay khi tạo đơn mới', async () => {
+  const { db, deps } = context();
+  const first = await bookingService.createBooking(
+    { userId: 1, courtId: 1, bookingDate: DATE, startTime: '19:00', endTime: '20:00' },
+    deps
+  );
+  const stored = db.tables.bookings.find((booking) => booking.id === first.booking.id);
+  stored.holdExpiresAt = new Date(NOW.getTime() - 60 * 1000).toISOString();
+
+  // Không chạy job nền: createBooking phải tự quét hết hạn trước khi giữ slot.
+  const second = await bookingService.createBooking(
+    { userId: 1, courtId: 1, bookingDate: DATE, startTime: '19:00', endTime: '20:00' },
+    deps
+  );
+
+  assert.equal(stored.status, policy.BOOKING_STATUS.EXPIRED);
+  assert.equal(db.tables.payments[0].status, policy.PAYMENT_STATUS.FAILED);
+  assert.equal(second.booking.status, policy.BOOKING_STATUS.PENDING);
+  assert.deepEqual(
+    db.tables.booking_slots.map((slot) => slot.bookingId),
+    [second.booking.id, second.booking.id]
+  );
+});
+
+test('hủy đơn chưa thanh toán: nhả slot, không hoàn, không trừ coupon', async () => {
+  const ctx = context();
+  const result = await bookingService.createBooking(
+    {
+      userId: 1,
+      courtId: 1,
+      bookingDate: DATE,
+      startTime: '19:00',
+      endTime: '20:00',
+      couponCode: 'CHAOBANMOI',
+    },
+    ctx.deps
+  );
+
+  const cancelled = await bookingService.cancelBooking(
+    result.booking.id,
+    { id: 1, role: 'CUSTOMER' },
+    'Bận việc',
+    ctx.deps
+  );
+
+  assert.equal(cancelled.booking.status, policy.BOOKING_STATUS.CANCELLED);
+  assert.equal(cancelled.refund.refundAmount, 0);
+  assert.equal(cancelled.booking.cancelReason, 'Bận việc');
+  assert.equal(ctx.db.tables.payments[0].status, policy.PAYMENT_STATUS.FAILED);
+  assert.equal(ctx.db.tables.coupons[0].usedCount, 0);
+  assert.equal(ctx.db.tables.booking_slots.length, 0);
+});
+
+test('hoàn tiền tính trên số đã trả sau giảm giá; coupon trừ khi thanh toán và hoàn khi hủy', async () => {
+  const ctx = context();
+  const created = await bookingService.createBooking(
+    {
+      userId: 1,
+      courtId: 1,
+      bookingDate: DATE,
+      startTime: '19:00',
+      endTime: '21:00',
+      paymentMethod: 'VIETQR',
+      couponCode: 'CHAOBANMOI',
+    },
+    ctx.deps
+  );
+  assert.equal(created.booking.totalAmount, 396000);
+  assert.equal(ctx.db.tables.coupons[0].usedCount, 0);
+
+  const paid = await paymentService.markPaid(
+    created.payment.id,
+    { paidAmount: created.payment.amount, method: 'VIETQR', confirmedBy: 99 },
+    ctx.deps
+  );
+  assert.equal(paid.changed, true);
+  assert.equal(paid.bookingStatus, policy.BOOKING_STATUS.CONFIRMED);
+  assert.equal(ctx.db.tables.coupons[0].usedCount, 1);
+  assert.equal(ctx.db.tables.payments[0].paidAmount, 396000);
+
+  // Giả lập giờ chơi còn 3 giờ để hủy đủ điều kiện hoàn.
+  const booking = ctx.db.tables.bookings.find((row) => row.id === created.booking.id);
+  booking.startAt = new Date(NOW.getTime() + 3 * 60 * 60 * 1000).toISOString();
+
+  const cancelled = await bookingService.cancelBooking(
+    booking.id,
+    { id: 1, role: 'CUSTOMER' },
+    null,
+    ctx.deps
+  );
+  assert.equal(cancelled.refund.refundAmount, 396000);
+  assert.equal(ctx.db.tables.payments[0].status, policy.PAYMENT_STATUS.REFUND_PENDING);
+  assert.equal(ctx.db.tables.payments[0].refundAmount, 396000);
+  assert.equal(ctx.db.tables.coupons[0].usedCount, 0);
+  assert.equal(ctx.db.tables.booking_slots.length, 0);
+});
+
+test('hủy sát mốc 2 giờ: đúng 2 giờ hoàn, sớm hơn 1ms không hoàn', async () => {
+  const exactly = context();
+  const paidAtDeadline = await createPaidBooking(exactly, {
+    startOffsetMs: 2 * 60 * 60 * 1000,
+  });
+  const okResult = await bookingService.cancelBooking(
+    paidAtDeadline.booking.id,
+    { id: 1, role: 'CUSTOMER' },
+    null,
+    exactly.deps
+  );
+  assert.equal(okResult.refund.eligible, true);
+  assert.equal(okResult.refund.refundAmount, 396000);
+
+  const early = context();
+  const paidJustInside = await createPaidBooking(early, {
+    startOffsetMs: 2 * 60 * 60 * 1000 - 1,
+  });
+  const denied = await bookingService.cancelBooking(
+    paidJustInside.booking.id,
+    { id: 1, role: 'CUSTOMER' },
+    null,
+    early.deps
+  );
+  assert.equal(denied.refund.eligible, false);
+  assert.equal(denied.refund.refundAmount, 0);
+  assert.equal(early.db.tables.payments[0].status, policy.PAYMENT_STATUS.PAID);
 });
 
 test('quét hết hạn chỉ hủy booking quá hạn và chạy lặp an toàn', async () => {

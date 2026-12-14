@@ -1382,7 +1382,7 @@ const app = {
                 <span class="text-3xl font-black text-brand-200 block mb-2 font-mono">02</span>
                 <h3 class="text-base font-extrabold text-slate-900 mb-1.5">Chọn giờ, chốt lịch</h3>
                 <p class="text-xs text-slate-600 leading-relaxed">
-                  Ma trận khung giờ trống theo thời gian thực. Bấm chọn ô giờ, áp mã ưu đãi và thanh toán toàn bộ tiền sân trong 15 phút giữ chỗ.
+                  Ma trận khung giờ trống theo thời gian thực. Bấm chọn ô giờ, áp mã ưu đãi và thanh toán toàn bộ tiền sân trong ${window.SZPaymentPolicy.HOLD_MINUTES} phút giữ chỗ.
                 </p>
               </div>
               <div class="mt-4 pt-3 border-t border-slate-200/60 text-[11px] font-bold text-brand-700 flex items-center gap-1.5">
@@ -3494,7 +3494,7 @@ const app = {
             </div>
             <div>
               <h3 class="font-display font-extrabold text-base text-slate-900 leading-snug">Chuyển khoản VietQR Thanh Toán</h3>
-              <p class="text-[11px] text-slate-500">Mã đơn: <strong class="font-mono text-brand-800 font-bold">${bookingCode}</strong> • Giữ sân 15 phút</p>
+              <p class="text-[11px] text-slate-500">Mã đơn: <strong class="font-mono text-brand-800 font-bold">${bookingCode}</strong> • Giữ sân ${window.SZPaymentPolicy.HOLD_MINUTES} phút</p>
             </div>
           </div>
           <button onclick="app.closeModal(); app.navigate('my-bookings');" class="p-2 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition font-bold text-lg">&times;</button>

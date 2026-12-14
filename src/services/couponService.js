@@ -53,13 +53,17 @@ async function validateCoupon({ couponId, code, subtotal, now }, deps) {
 }
 
 /**
- * Giữ chỗ coupon bằng UPDATE có guard; trả false nếu hết lượt/không còn hiệu lực.
+ * Tiêu thụ một lượt coupon bằng UPDATE có guard; trả false nếu hết lượt/không còn hiệu lực.
+ * Chỉ gọi khi đơn thực sự được xác nhận thanh toán, nhờ vậy đơn PENDING/hủy không đốt lượt.
  */
-async function reserveCoupon(couponId, now, deps) {
+async function consumeCoupon(couponId, now, deps) {
   const changed = getHelpers(deps).updateCouponUsage(couponId, 1, now || new Date(), deps);
   return changed > 0;
 }
 
+/**
+ * Hoàn lại lượt coupon khi đơn đã tiêu thụ lượt đó bị hủy.
+ */
 async function releaseCoupon(couponId, deps) {
   if (!couponId) return false;
   const changed = getHelpers(deps).updateCouponUsage(couponId, -1, new Date(), deps);
@@ -79,7 +83,7 @@ async function applyCoupon({ code, subtotal, now }, deps) {
 module.exports = {
   findCoupon,
   validateCoupon,
-  reserveCoupon,
+  consumeCoupon,
   releaseCoupon,
   applyCoupon,
   toApiError,

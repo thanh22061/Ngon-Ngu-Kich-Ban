@@ -5,6 +5,7 @@ const policy = require('../../shared/paymentPolicy');
 const ApiError = require('../utils/apiError');
 const { ROLES } = require('../config/roles');
 const notificationService = require('./notificationService');
+const couponService = require('./couponService');
 
 function configFromEnv() {
   return {
@@ -68,7 +69,7 @@ async function markPaid(paymentId, info, deps) {
   const changed = ctx.helpers.updateWhereStatus(
     'payments',
     paymentId,
-    [policy.PAYMENT_STATUS.PENDING, policy.PAYMENT_STATUS.FAILED],
+    policy.paymentSourcesFor(policy.PAYMENT_STATUS.PAID),
     data
   );
 
@@ -85,12 +86,13 @@ async function markPaid(paymentId, info, deps) {
   const booking = await ctx.prisma.booking.findUnique({ where: { id: payment.bookingId } });
   let bookingStatus = booking ? booking.status : null;
   let refundPending = false;
+  let bookingConfirmed = false;
 
   if (booking) {
     const confirmed = ctx.helpers.updateWhereStatus(
       'bookings',
       booking.id,
-      [policy.BOOKING_STATUS.PENDING],
+      policy.bookingSourcesFor(policy.BOOKING_STATUS.CONFIRMED),
       {
         status: policy.BOOKING_STATUS.CONFIRMED,
         confirmedAt: ctx.now,
@@ -108,7 +110,7 @@ async function markPaid(paymentId, info, deps) {
         const refunded = ctx.helpers.updateWhereStatus(
           'payments',
           paymentId,
-          [policy.PAYMENT_STATUS.PAID],
+          policy.paymentSourcesFor(policy.PAYMENT_STATUS.REFUND_PENDING),
           {
             status: policy.PAYMENT_STATUS.REFUND_PENDING,
             refundAmount: Number(payment.paidAmount || payment.amount || 0),
@@ -116,15 +118,28 @@ async function markPaid(paymentId, info, deps) {
         );
         if (refunded) {
           refundPending = true;
-          await ctx.notifyAdmins('REFUND_NEEDED', {
-            booking: latest,
-            refundAmount: Number(payment.paidAmount || payment.amount || 0),
-          });
+          const refundAmount = Number(payment.paidAmount || payment.amount || 0);
+          ctx.helpers.updateWhereStatus(
+            'bookings',
+            latest.id,
+            [policy.BOOKING_STATUS.CANCELLED, policy.BOOKING_STATUS.EXPIRED],
+            { refundAmount }
+          );
+          await ctx.notifyAdmins('REFUND_NEEDED', { booking: latest, refundAmount });
         }
         bookingStatus = latest.status;
       }
     } else {
+      bookingConfirmed = true;
       bookingStatus = policy.BOOKING_STATUS.CONFIRMED;
+    }
+  }
+
+  // Chỉ trừ lượt coupon khi đơn thực sự được xác nhận; đơn đã hủy/hết hạn không tiêu thụ lượt.
+  if (bookingConfirmed && booking.couponId) {
+    const consumed = await couponService.consumeCoupon(booking.couponId, ctx.now, ctx);
+    if (!consumed) {
+      console.warn(`[payment] không trừ được lượt coupon ${booking.couponId} cho đơn ${booking.id}`);
     }
   }
 
@@ -140,7 +155,7 @@ async function markFailed(paymentId, reason, deps) {
   const changed = ctx.helpers.updateWhereStatus(
     'payments',
     paymentId,
-    [policy.PAYMENT_STATUS.PENDING],
+    policy.paymentSourcesFor(policy.PAYMENT_STATUS.FAILED),
     {
       status: policy.PAYMENT_STATUS.FAILED,
       failureReason: reason || 'Thanh toán thất bại',
@@ -259,7 +274,7 @@ async function handleVnpayCallback(query, source, deps) {
     return { RspCode: '97', Message: 'Invalid signature', redirectStatus: 'failed' };
   }
   if (ctx.tmnCode && query.vnp_TmnCode && query.vnp_TmnCode !== ctx.tmnCode) {
-    return { RspCode: '99', Message: 'Invalid TmnCode', redirectStatus: 'failed' };
+    return { RspCode: '01', Message: 'Invalid TmnCode', redirectStatus: 'failed' };
   }
 
   const txnRef = query.vnp_TxnRef;
@@ -330,10 +345,15 @@ async function confirmPaymentByAdmin(bookingId, body, adminId, deps) {
   const payment = booking.payment || (await paymentPage(booking.id, ctx));
   if (!payment) throw ApiError.notFound('Không tìm thấy giao dịch thanh toán của đơn');
 
-  const method = (body && body.method) || payment.paymentMethod || policy.PAYMENT_METHOD.CASH;
-  if (!policy.isValidPaymentMethod(method)) {
-    throw ApiError.badRequest(`Phương thức thanh toán không hợp lệ: ${method}`);
+  const requested = (body && body.method) || payment.paymentMethod || policy.PAYMENT_METHOD.CASH;
+  if (!policy.isValidPaymentMethod(requested)) {
+    throw ApiError.badRequest(`Phương thức thanh toán không hợp lệ: ${requested}`);
   }
+  // ADMIN chỉ xác nhận được kênh thu tay; VNPay phải đi qua IPN/return có chữ ký.
+  if (!policy.requiresAdminConfirm(requested)) {
+    throw ApiError.badRequest('ADMIN chỉ xác nhận được thanh toán VietQR hoặc tiền mặt');
+  }
+  const method = requested;
 
   const paidAmount = Math.round(Number(booking.totalAmount));
   return markPaid(

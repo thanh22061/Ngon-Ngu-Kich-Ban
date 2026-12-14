@@ -3,6 +3,7 @@ const ApiError = require('../utils/apiError');
 const ApiResponse = require('../utils/apiResponse');
 const pricing = require('../../shared/pricing');
 const policy = require('../../shared/paymentPolicy');
+const bookingService = require('../services/bookingService');
 
 /**
  * Helper tạo slug từ tên tiếng Việt
@@ -167,6 +168,13 @@ async function getAvailability(req, res, next) {
     const targetDate = new Date(`${targetDateStr}T00:00:00Z`);
     const now = new Date();
 
+    // Kiểm tra lười: đơn PENDING quá hạn phải được nhả slot trước khi tính lịch trống.
+    try {
+      await bookingService.expireStaleBookings();
+    } catch (error) {
+      console.warn('[availability] không quét được đơn hết hạn:', error.message);
+    }
+
     const venue = await prisma.venue.findUnique({
       where: { id: parseInt(id) },
       include: {
@@ -177,7 +185,9 @@ async function getAvailability(req, res, next) {
             bookings: {
               where: {
                 bookingDate: targetDate,
-                status: { in: ['PENDING', 'CONFIRMED'] },
+                status: {
+                  in: [policy.BOOKING_STATUS.PENDING, policy.BOOKING_STATUS.CONFIRMED],
+                },
               },
               select: {
                 id: true,
@@ -207,7 +217,9 @@ async function getAvailability(req, res, next) {
     const carryoverBookings = await prisma.booking.findMany({
       where: {
         bookingDate: previousDate,
-        status: { in: ['PENDING', 'CONFIRMED'] },
+        status: {
+          in: [policy.BOOKING_STATUS.PENDING, policy.BOOKING_STATUS.CONFIRMED],
+        },
       },
       select: {
         id: true,
@@ -229,8 +241,9 @@ async function getAvailability(req, res, next) {
     }
 
     const isActiveBooking = (booking) =>
-      booking.status === 'CONFIRMED' ||
-      (booking.status === 'PENDING' && !policy.isHoldExpired(booking.holdExpiresAt, now));
+      booking.status === policy.BOOKING_STATUS.CONFIRMED ||
+      (booking.status === policy.BOOKING_STATUS.PENDING &&
+        !policy.isHoldExpired(booking.holdExpiresAt, now));
 
     const courtsAvailability = venue.courts.map((court) => {
       const activeBookings = [
@@ -446,7 +459,9 @@ async function remove(req, res, next) {
     const activeBookingsCount = await prisma.booking.count({
       where: {
         court: { venueId },
-        status: { in: ['PENDING', 'CONFIRMED'] },
+        status: {
+          in: [policy.BOOKING_STATUS.PENDING, policy.BOOKING_STATUS.CONFIRMED],
+        },
       },
     });
 

@@ -9,6 +9,9 @@ const couponService = require('./couponService');
 const paymentService = require('./paymentService');
 const notificationService = require('./notificationService');
 
+const SLOT_TAKEN_MESSAGE =
+  'Khung giờ bạn chọn vừa có người đặt trước. Vui lòng chọn khung giờ khác!';
+
 function resolve(deps) {
   return {
     prisma: (deps && deps.prisma) || defaultDb,
@@ -152,7 +155,30 @@ async function createBooking(input, deps) {
     throw ApiError.badRequest(`Phương thức thanh toán không hợp lệ: ${paymentMethod}`);
   }
 
+  // Kiểm tra lười: nhả slot của các đơn PENDING đã quá hạn trước khi tính giá/giữ chỗ.
+  await expireStaleBookings(ctx);
+
   const quote = await getQuote(data, ctx);
+
+  const slotRows = quote.slots.map((slot) => ({
+    courtId: quote.courtId,
+    // Khung giờ qua nửa đêm thuộc ngày kế tiếp, để UNIQUE chặn trùng đúng ngày.
+    slotDate: addDays(quote.bookingDate, slot.startDayOffset),
+    slotStart: slot.startTime,
+    price: slot.price,
+  }));
+
+  // Kiểm tra overlap sớm để trả 409 thân thiện; UNIQUE ở DB vẫn là trọng tài cuối cùng.
+  for (const slot of slotRows) {
+    const taken = await ctx.prisma.bookingSlot.findFirst({
+      where: {
+        courtId: slot.courtId,
+        slotDate: slot.slotDate,
+        slotStart: slot.slotStart,
+      },
+    });
+    if (taken) throw ApiError.conflict(SLOT_TAKEN_MESSAGE);
+  }
 
   const holdExpiresAt = new Date(ctx.now.getTime() + policy.HOLD_MINUTES * 60 * 1000);
   let booking;
@@ -179,22 +205,17 @@ async function createBooking(input, deps) {
       },
     });
   } catch (error) {
+    if (defaultHelpers.isDuplicateKeyError(error)) {
+      throw ApiError.conflict(SLOT_TAKEN_MESSAGE);
+    }
     throw error;
   }
 
-  const slotRows = quote.slots.map((slot) => ({
-    bookingId: booking.id,
-    courtId: quote.courtId,
-    // Khung giờ qua nửa đêm thuộc ngày kế tiếp, để UNIQUE chặn trùng đúng ngày.
-    slotDate: addDays(quote.bookingDate, slot.startDayOffset),
-    slotStart: slot.startTime,
-    price: slot.price,
-  }));
-
-  const slotResult = ctx.helpers.insertRows('booking_slots', slotRows, ctx);
+  const rowsWithBooking = slotRows.map((slot) => ({ ...slot, bookingId: booking.id }));
+  const slotResult = ctx.helpers.insertRows('booking_slots', rowsWithBooking, ctx);
   if (slotResult.conflict) {
     await cleanupBooking(ctx, booking.id);
-    throw ApiError.conflict('Khung giờ bạn chọn vừa có người đặt trước. Vui lòng chọn khung giờ khác!');
+    throw ApiError.conflict(SLOT_TAKEN_MESSAGE);
   }
 
   let payment;
@@ -213,13 +234,8 @@ async function createBooking(input, deps) {
     throw error;
   }
 
-  if (quote.coupon) {
-    const reserved = await couponService.reserveCoupon(quote.coupon.id, ctx.now, ctx);
-    if (!reserved) {
-      await cleanupBooking(ctx, booking.id, payment.id);
-      throw ApiError.conflict('Mã giảm giá vừa hết lượt sử dụng, vui lòng thử lại');
-    }
-  }
+  // Coupon chỉ bị trừ lượt khi thanh toán thành công (paymentService.markPaid),
+  // nên đơn chưa thanh toán/hủy/hết hạn không đốt lượt của mã.
 
   await ctx.notify(data.userId, 'BOOKING_CREATED', { booking });
   await ctx.notifyAdmins('BOOKING_CREATED_ADMIN', { booking });
@@ -238,23 +254,22 @@ async function cancelBooking(bookingId, actor, reason, deps) {
   });
   assertAccess(booking, actor);
 
-  if (![policy.BOOKING_STATUS.PENDING, policy.BOOKING_STATUS.CONFIRMED].includes(booking.status)) {
+  const cancellableStatuses = policy.bookingSourcesFor(policy.BOOKING_STATUS.CANCELLED);
+  if (!cancellableStatuses.includes(booking.status)) {
     throw ApiError.conflict(`Không thể hủy đơn đang ở trạng thái ${booking.status}`);
   }
 
   const startAt =
     booking.startAt || policy.toGmt7Instant(booking.bookingDate, booking.startTime);
   const payment = booking.payment;
-  const paidAmount =
-    payment && payment.status === policy.PAYMENT_STATUS.PAID
-      ? Number(payment.paidAmount || payment.amount || 0)
-      : 0;
+  const wasPaid = Boolean(payment && payment.status === policy.PAYMENT_STATUS.PAID);
+  const paidAmount = wasPaid ? Number(payment.paidAmount || payment.amount || 0) : 0;
   const refund = policy.calculateRefund({ paidAmount, startAt, now: ctx.now });
 
   const changed = ctx.helpers.updateWhereStatus(
     'bookings',
     booking.id,
-    [policy.BOOKING_STATUS.PENDING, policy.BOOKING_STATUS.CONFIRMED],
+    cancellableStatuses,
     {
       status: policy.BOOKING_STATUS.CANCELLED,
       cancelledAt: ctx.now,
@@ -273,11 +288,22 @@ async function cancelBooking(bookingId, actor, reason, deps) {
     console.warn('[booking] không nhả được slot:', error.message);
   }
 
+  // Đơn chưa thanh toán: đóng giao dịch PENDING để không còn phiên treo.
+  if (payment && payment.status === policy.PAYMENT_STATUS.PENDING) {
+    ctx.helpers.updateWhereStatus(
+      'payments',
+      payment.id,
+      policy.paymentSourcesFor(policy.PAYMENT_STATUS.FAILED),
+      { status: policy.PAYMENT_STATUS.FAILED, failureReason: 'Đơn đã bị hủy' }
+    );
+  }
+
   if (refund.eligible && refund.refundAmount > 0) {
     await paymentService.requestRefund(booking.id, refund.refundAmount, ctx);
   }
 
-  if (booking.couponId) {
+  // Chỉ hoàn lượt coupon nếu đơn đã từng thanh toán (lượt đã bị trừ trong markPaid).
+  if (booking.couponId && wasPaid) {
     await couponService.releaseCoupon(booking.couponId, ctx);
   }
 
@@ -309,6 +335,8 @@ async function expireStaleBookings(deps) {
     include: { payment: true },
   });
 
+  const expireSources = policy.bookingSourcesFor(policy.BOOKING_STATUS.EXPIRED);
+  const failSources = policy.paymentSourcesFor(policy.PAYMENT_STATUS.FAILED);
   let expired = 0;
   for (const booking of pending) {
     if (!policy.isHoldExpired(booking.holdExpiresAt, ctx.now)) continue;
@@ -316,7 +344,7 @@ async function expireStaleBookings(deps) {
     const changed = ctx.helpers.updateWhereStatus(
       'bookings',
       booking.id,
-      [policy.BOOKING_STATUS.PENDING],
+      expireSources,
       { status: policy.BOOKING_STATUS.EXPIRED }
     );
     if (!changed) continue;
@@ -333,13 +361,17 @@ async function expireStaleBookings(deps) {
       ctx.helpers.updateWhereStatus(
         'payments',
         payment.id,
-        [policy.PAYMENT_STATUS.PENDING],
+        failSources,
         { status: policy.PAYMENT_STATUS.FAILED, failureReason: 'Hết hạn giữ chỗ' }
       );
-    }
-
-    if (booking.couponId) {
-      await couponService.releaseCoupon(booking.couponId, ctx);
+    } else if (payment && payment.status === policy.PAYMENT_STATUS.PAID) {
+      // Trường hợp tiền đã vào nhưng booking chưa kịp chuyển CONFIRMED: hoàn lại theo chính sách.
+      const paid = Number(payment.paidAmount || payment.amount || 0);
+      await paymentService.requestRefund(booking.id, paid, ctx);
+      if (booking.couponId) {
+        // Lượt coupon đã bị trừ khi payment PAID, nên đơn hết hạn phải trả lại lượt.
+        await couponService.releaseCoupon(booking.couponId, ctx);
+      }
     }
 
     await ctx.notify(booking.userId, 'BOOKING_EXPIRED', { booking });

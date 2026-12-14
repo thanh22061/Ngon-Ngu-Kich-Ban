@@ -175,6 +175,52 @@ test('ADMIN xác nhận VietQR/tiền mặt chuyển booking sang CONFIRMED', as
   assert.equal(ctx.db.tables.bookings[0].status, policy.BOOKING_STATUS.CONFIRMED);
 });
 
+test('markPaid trừ lượt coupon đúng một lần, gọi lặp không trừ thêm', async () => {
+  const ctx = context({ booking: { couponId: 1 } });
+  ctx.db.tables.coupons.push({
+    id: 1,
+    code: 'CHAOBANMOI',
+    usageLimit: 10,
+    usedCount: 0,
+    isActive: true,
+    validFrom: '2026-01-01T00:00:00+07:00',
+    validUntil: '2027-12-31T23:59:59+07:00',
+  });
+
+  const first = await paymentService.markPaid(
+    1,
+    { paidAmount: 440000, method: 'VIETQR', confirmedBy: 99 },
+    ctx.deps
+  );
+  assert.equal(first.changed, true);
+  assert.equal(ctx.db.tables.coupons[0].usedCount, 1);
+
+  const second = await paymentService.markPaid(
+    1,
+    { paidAmount: 440000, method: 'VIETQR', confirmedBy: 99 },
+    ctx.deps
+  );
+  assert.equal(second.changed, false);
+  assert.equal(ctx.db.tables.coupons[0].usedCount, 1);
+  assert.equal(ctx.db.tables.payments[0].status, policy.PAYMENT_STATUS.PAID);
+});
+
+test('từ chối chuyển trạng thái payment sai chiều', async () => {
+  const refunded = context({ payment: { status: policy.PAYMENT_STATUS.REFUNDED } });
+  const paidAgain = await paymentService.markPaid(
+    1,
+    { paidAmount: 440000, method: 'VIETQR' },
+    refunded.deps
+  );
+  assert.equal(paidAgain.changed, false);
+  assert.equal(refunded.db.tables.payments[0].status, policy.PAYMENT_STATUS.REFUNDED);
+
+  const paid = context({ payment: { status: policy.PAYMENT_STATUS.PAID } });
+  const failed = await paymentService.markFailed(1, 'thử', paid.deps);
+  assert.equal(failed.changed, false);
+  assert.equal(paid.db.tables.payments[0].status, policy.PAYMENT_STATUS.PAID);
+});
+
 test('xác nhận hoàn tiền chỉ đi từ REFUND_PENDING và idempotent', async () => {
   const ctx = context();
   await assert.rejects(

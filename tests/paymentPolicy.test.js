@@ -18,10 +18,19 @@ test('máy trạng thái payment bắt buộc đi qua REFUND_PENDING', () => {
   assert.equal(canTransitionPayment(PAYMENT_STATUS.PENDING, PAYMENT_STATUS.PAID), true);
   assert.equal(canTransitionPayment(PAYMENT_STATUS.PENDING, PAYMENT_STATUS.FAILED), true);
   assert.equal(canTransitionPayment(PAYMENT_STATUS.FAILED, PAYMENT_STATUS.PENDING), true);
+  assert.equal(canTransitionPayment(PAYMENT_STATUS.FAILED, PAYMENT_STATUS.PAID), true);
   assert.equal(canTransitionPayment(PAYMENT_STATUS.PAID, PAYMENT_STATUS.REFUND_PENDING), true);
+  assert.equal(canTransitionPayment(PAYMENT_STATUS.PAID, PAYMENT_STATUS.FAILED), false);
   assert.equal(canTransitionPayment(PAYMENT_STATUS.REFUND_PENDING, PAYMENT_STATUS.REFUNDED), true);
   assert.equal(canTransitionPayment(PAYMENT_STATUS.PAID, PAYMENT_STATUS.REFUNDED), false);
   assert.equal(canTransitionPayment(PAYMENT_STATUS.REFUNDED, PAYMENT_STATUS.PAID), false);
+});
+
+test('HOLD_MINUTES đọc từ env, mặc định 10 phút', () => {
+  assert.equal(policy.DEFAULT_HOLD_MINUTES, 10);
+  const envValue = Number(process.env.HOLD_MINUTES);
+  const expected = Number.isFinite(envValue) && envValue > 0 ? Math.round(envValue) : 10;
+  assert.equal(policy.HOLD_MINUTES, expected);
 });
 
 test('toGmt7Instant không phụ thuộc múi giờ máy chủ', () => {

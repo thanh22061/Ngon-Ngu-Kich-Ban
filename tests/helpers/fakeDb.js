@@ -59,6 +59,12 @@ function createFakeDb(seed = {}) {
         continue;
       }
       const value = doc[key];
+      // Cột ngày so sánh theo ngày, giống matchWhere của bridge thật.
+      if (key === 'slotDate' && cond instanceof Date) {
+        const valueDate = value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
+        if (valueDate !== cond.toISOString().slice(0, 10)) return false;
+        continue;
+      }
       if (cond && typeof cond === 'object' && !(cond instanceof Date)) {
         if (cond.in && !cond.in.includes(value)) return false;
         if (cond.notIn && cond.notIn.includes(value)) return false;

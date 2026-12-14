@@ -43,7 +43,7 @@ test('mock quote dùng shared/pricing và bỏ qua số tiền client gửi', as
 
   assert.equal(quote.totalAmount, quote.subtotal);
   assert.ok(quote.totalAmount > 0);
-  assert.equal(quote.holdMinutes, 15);
+  assert.equal(quote.holdMinutes, 10);
 
   const { booking, payment } = await api.handleFallback('/bookings', {
     method: 'POST',

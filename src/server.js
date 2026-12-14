@@ -1,5 +1,6 @@
-const app = require('./app');
+// Nạp biến môi trường trước mọi module khác để shared/paymentPolicy đọc đúng HOLD_MINUTES.
 const { PORT, NODE_ENV } = require('./config/environment');
+const app = require('./app');
 const prisma = require('./config/db');
 const bookingService = require('./services/bookingService');
 
