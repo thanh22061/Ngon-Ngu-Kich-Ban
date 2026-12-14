@@ -2,6 +2,7 @@ const prisma = require('../config/db');
 const ApiError = require('../utils/apiError');
 const ApiResponse = require('../utils/apiResponse');
 const bookingService = require('../services/bookingService');
+const pricing = require('../../shared/pricing');
 
 /**
  * GET /api/v1/coupons
@@ -70,7 +71,9 @@ async function create(req, res, next) {
   try {
     const {
       code,
+      discountType,
       discountPercent,
+      discountAmount,
       maxDiscount,
       minOrderAmount,
       validFrom,
@@ -78,8 +81,21 @@ async function create(req, res, next) {
       usageLimit,
     } = req.body;
 
-    if (!code || !discountPercent || !validUntil) {
-      return next(ApiError.badRequest('Vui lòng nhập mã code, % giảm giá và ngày hết hạn'));
+    if (!code || !validUntil) {
+      return next(ApiError.badRequest('Vui lòng nhập mã code và ngày hết hạn'));
+    }
+
+    const type =
+      String(discountType || '').trim().toUpperCase() === 'FIXED'
+        ? pricing.COUPON_DISCOUNT_TYPES.FIXED
+        : pricing.COUPON_DISCOUNT_TYPES.PERCENT;
+    const percent = Number(discountPercent);
+    const fixed = Number(discountAmount);
+    if (type === pricing.COUPON_DISCOUNT_TYPES.PERCENT && (!Number.isFinite(percent) || percent <= 0 || percent > 100)) {
+      return next(ApiError.badRequest('Phần trăm giảm giá phải trong khoảng 1 - 100'));
+    }
+    if (type === pricing.COUPON_DISCOUNT_TYPES.FIXED && (!Number.isFinite(fixed) || fixed <= 0)) {
+      return next(ApiError.badRequest('Số tiền giảm giá phải lớn hơn 0'));
     }
 
     const normalizedCode = code.trim().toUpperCase();
@@ -91,11 +107,13 @@ async function create(req, res, next) {
     const coupon = await prisma.coupon.create({
       data: {
         code: normalizedCode,
-        discountPercent: parseInt(discountPercent),
+        discountType: type,
+        discountPercent: type === pricing.COUPON_DISCOUNT_TYPES.FIXED ? 0 : Math.round(percent),
+        discountAmount: type === pricing.COUPON_DISCOUNT_TYPES.FIXED ? Math.round(fixed) : null,
         maxDiscount: maxDiscount ? Number(maxDiscount) : null,
         minOrderAmount: minOrderAmount ? Number(minOrderAmount) : null,
-        validFrom: validFrom ? new Date(validFrom) : new Date(),
-        validUntil: new Date(validUntil),
+        validFrom: validFrom ? pricing.parseBusinessMoment(validFrom, false) : new Date(),
+        validUntil: pricing.parseBusinessMoment(validUntil, true),
         usageLimit: usageLimit ? parseInt(usageLimit) : 100,
         isActive: true,
       },

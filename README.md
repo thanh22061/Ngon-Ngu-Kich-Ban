@@ -10,7 +10,7 @@
   - Tích hợp chỉ đường một chạm qua Google Maps.
 - **Ma trận đặt sân thời gian thực**:
   - Tra cứu khung giờ trống theo ngày, tự động tính giá giờ thường / giờ vàng cao điểm.
-  - Chống trùng lịch đặt sân 100%, áp dụng mã giảm giá (`CHAOBANMOI`, `CUOITUANVUI`).
+  - Chống trùng lịch đặt sân 100%, áp dụng mã giảm giá theo % (`CHAOBANMOI`) hoặc số tiền cố định (`GIAM50K`).
   - Hỗ trợ thanh toán **VNPay Sandbox**, **VietQR** hoặc **tiền mặt tại sân**; mỗi đơn được giữ chỗ 15 phút. Hủy trước giờ chơi tối thiểu 2 tiếng được hoàn 100% số đã thanh toán (ADMIN xác nhận chuyển hoàn).
 - **Phân quyền 2 vai trò (`CUSTOMER`, `ADMIN`)**:
   - **Khách hàng (`CUSTOMER`)**: Tìm kiếm sân, lọc trên bản đồ, đặt lịch, thanh toán VNPay/VietQR, quản lý lịch đặt & đánh giá sân.
@@ -20,6 +20,7 @@
 - **Booking**: `PENDING → CONFIRMED | CANCELLED | EXPIRED`
 - **Payment**: `PENDING → PAID | FAILED`, `PAID → REFUND_PENDING → REFUNDED`
 - Giá và số tiền do server tính từ `price_rules` + mã giảm giá; client chỉ hiển thị báo giá `POST /bookings/quote`, không gửi số tiền lên server.
+- Công thức giá duy nhất nằm ở `shared/pricing.js` (UMD): cộng từng đoạn khi vắt qua nhiều mức giá, hỗ trợ khung giờ qua nửa đêm, rule theo thứ (Chủ nhật = 0 hoặc 7), rule bị tắt/chồng lấn có priority, tiền là số nguyên VND làm tròn một chỗ.
 - VNPay: IPN + return đều xác thực chữ ký, TmnCode và số tiền; xử lý lặp an toàn (idempotent).
 - VietQR/tiền mặt: không có webhook, ADMIN đối chiếu sao kê rồi bấm xác nhận.
 

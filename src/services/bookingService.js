@@ -37,14 +37,10 @@ function mapPricingError(error) {
   return error;
 }
 
-function normalizeRules(priceRules) {
-  return (priceRules || []).map((rule) => ({
-    startTime: rule.startTime,
-    endTime: rule.endTime,
-    price: Number(rule.price),
-    isPeak: Boolean(rule.isPeak),
-    dayOfWeek: rule.dayOfWeek === undefined ? null : rule.dayOfWeek,
-  }));
+function addDays(dateString, days) {
+  const date = new Date(`${dateString}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + (Number(days) || 0));
+  return date;
 }
 
 /**
@@ -75,40 +71,30 @@ async function getQuote(input, deps) {
     throw ApiError.badRequest('Khung giờ đặt phải nằm trong tương lai');
   }
 
+  let coupon = null;
+  if (couponId || couponCode) {
+    coupon = await couponService.findCoupon({ couponId, code: couponCode }, ctx);
+  }
+
   let priced;
   try {
     priced = pricing.calculatePrice({
-      priceRules: normalizeRules(court.priceRules),
+      court: {
+        priceRules: court.priceRules,
+        openTime: court.venue ? court.venue.openTime : null,
+        closeTime: court.venue ? court.venue.closeTime : null,
+      },
+      date: bookingDate,
       startTime,
       endTime,
-      dayOfWeek: policy.getGmt7DayOfWeek(bookingDate),
-      openTime: court.venue.openTime,
-      closeTime: court.venue.closeTime,
+      coupon,
+      now: ctx.now,
     });
   } catch (error) {
-    throw mapPricingError(error);
-  }
-
-  let coupon = null;
-  let discountAmount = 0;
-  let totalAmount = priced.subtotal;
-
-  if (couponId || couponCode) {
-    coupon = await couponService.validateCoupon(
-      { couponId, code: couponCode, subtotal: priced.subtotal, now: ctx.now },
-      ctx
-    );
-    try {
-      const discount = pricing.calculateCouponDiscount({
-        subtotal: priced.subtotal,
-        coupon,
-        now: ctx.now,
-      });
-      discountAmount = discount.discountAmount;
-      totalAmount = discount.finalAmount;
-    } catch (error) {
-      throw mapPricingError(error);
+    if (error && error.code === 'COUPON_INACTIVE') {
+      throw ApiError.notFound(error.message);
     }
+    throw mapPricingError(error);
   }
 
   return {
@@ -120,19 +106,17 @@ async function getQuote(input, deps) {
     startTime,
     endTime,
     startAt,
+    items: priced.items,
     slots: priced.slots,
     durationMinutes: priced.durationMinutes,
     subtotal: priced.subtotal,
-    discountAmount,
-    totalAmount,
-    coupon: coupon
-      ? {
-          id: coupon.id,
-          code: coupon.code,
-          discountPercent: coupon.discountPercent,
-          maxDiscount: coupon.maxDiscount,
-        }
-      : null,
+    // Tên chuẩn lấy từ shared/pricing.
+    discount: priced.discount,
+    total: priced.total,
+    // Alias tương thích cho client/test cũ.
+    discountAmount: priced.discount,
+    totalAmount: priced.total,
+    coupon: priced.coupon,
     holdMinutes: policy.HOLD_MINUTES,
   };
 }
@@ -201,7 +185,8 @@ async function createBooking(input, deps) {
   const slotRows = quote.slots.map((slot) => ({
     bookingId: booking.id,
     courtId: quote.courtId,
-    slotDate: new Date(`${quote.bookingDate}T00:00:00Z`),
+    // Khung giờ qua nửa đêm thuộc ngày kế tiếp, để UNIQUE chặn trùng đúng ngày.
+    slotDate: addDays(quote.bookingDate, slot.startDayOffset),
     slotStart: slot.startTime,
     price: slot.price,
   }));

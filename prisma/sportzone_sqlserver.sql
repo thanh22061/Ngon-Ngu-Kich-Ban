@@ -154,7 +154,9 @@ IF OBJECT_ID('dbo.coupons', 'U') IS NULL
 CREATE TABLE [dbo].[coupons] (
     [id] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
     [code] VARCHAR(50) NOT NULL UNIQUE,
+    [discount_type] VARCHAR(20) NOT NULL DEFAULT 'PERCENT',
     [discount_percent] INT NOT NULL,
+    [discount_amount] DECIMAL(10, 2) NULL,
     [max_discount] DECIMAL(10, 2) NULL,
     [min_order_amount] DECIMAL(10, 2) NULL,
     [valid_from] DATETIME2 NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -342,8 +344,9 @@ BEGIN
     (3, N'Giờ hành chính', '06:00', '17:00', 110000, 0),
     (3, N'Giờ vàng tối', '17:00', '22:00', 160000, 1);
 
-    INSERT INTO [dbo].[coupons] ([code], [discount_percent], [max_discount], [min_order_amount], [valid_until], [usage_limit], [is_active]) VALUES
-    ('CHAOBANMOI', 10, 50000, 100000, '2027-12-31', 500, 1);
+    INSERT INTO [dbo].[coupons] ([code], [discount_type], [discount_percent], [discount_amount], [max_discount], [min_order_amount], [valid_until], [usage_limit], [is_active]) VALUES
+    ('CHAOBANMOI', 'PERCENT', 10, NULL, 50000, 100000, '2027-12-31', 500, 1),
+    ('GIAM50K', 'FIXED', 0, 50000, NULL, 200000, '2027-12-31', 200, 1);
 END
 GO
 

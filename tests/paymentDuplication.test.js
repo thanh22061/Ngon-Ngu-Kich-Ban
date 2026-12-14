@@ -12,7 +12,11 @@ test('frontend không tự tính giá, cọc hay giảm giá', () => {
   assert.doesNotMatch(app, /discountPercent/);
   assert.doesNotMatch(app, /\*\s*0\.3/);
   assert.doesNotMatch(app, /depositAmount/);
+  assert.doesNotMatch(app, /150000/);
+  assert.doesNotMatch(app, /\*\s*1\.45/);
+  assert.doesNotMatch(app, /Math\.min\(\.\.\.\w+\.priceRules/);
   assert.match(app, /\/bookings\/quote/, 'phải lấy báo giá từ server');
+  assert.match(app, /SZPricing/, 'giá hiển thị phải đi qua shared/pricing');
 });
 
 test('backend không nhận số tiền từ client và không có giá fallback', () => {

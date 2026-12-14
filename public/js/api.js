@@ -9721,6 +9721,7 @@ const INITIAL_FALLBACK_STATE = {
     {
       id: 1,
       code: 'CHAOBANMOI',
+      discountType: 'PERCENT',
       discountPercent: 10,
       maxDiscount: 50000,
       minOrderAmount: 100000,
@@ -9728,6 +9729,20 @@ const INITIAL_FALLBACK_STATE = {
       validUntil: '2027-12-31',
       usageLimit: 500,
       usedCount: 12,
+      isActive: true,
+    },
+    {
+      id: 2,
+      code: 'GIAM50K',
+      discountType: 'FIXED',
+      discountPercent: 0,
+      discountAmount: 50000,
+      maxDiscount: null,
+      minOrderAmount: 200000,
+      validFrom: '2026-01-01',
+      validUntil: '2027-12-31',
+      usageLimit: 200,
+      usedCount: 0,
       isActive: true,
     },
   ],
@@ -10147,25 +10162,25 @@ function buildFallbackQuote(db, body) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(bookingDate)) {
     throw new Error('Ngày đặt sân không hợp lệ');
   }
-  const dayOfWeek = policy.getGmt7DayOfWeek(bookingDate);
-  const priced = pricing.calculatePrice({
-    priceRules: court.priceRules || [],
-    startTime: body.startTime,
-    endTime: body.endTime,
-    dayOfWeek,
-    openTime: venue.openTime,
-    closeTime: venue.closeTime,
-  });
-
-  let discountAmount = 0;
   let coupon = null;
   if (body.couponCode) {
     const code = String(body.couponCode).trim().toUpperCase();
     coupon = db.coupons.find((c) => String(c.code).toUpperCase() === code && c.isActive) || null;
     if (!coupon) throw new Error('Mã giảm giá không tồn tại hoặc đã hết hạn');
-    const discount = pricing.calculateCouponDiscount({ coupon, subtotal: priced.subtotal });
-    discountAmount = discount.discountAmount;
   }
+
+  const priced = pricing.calculatePrice({
+    court: {
+      priceRules: court.priceRules || [],
+      openTime: venue.openTime,
+      closeTime: venue.closeTime,
+    },
+    date: bookingDate,
+    startTime: body.startTime,
+    endTime: body.endTime,
+    coupon,
+    now: new Date(),
+  });
 
   return {
     courtId: court.id,
@@ -10175,11 +10190,14 @@ function buildFallbackQuote(db, body) {
     bookingDate,
     startTime: body.startTime,
     endTime: body.endTime,
+    items: priced.items,
     slots: priced.slots,
     durationMinutes: priced.durationMinutes,
     subtotal: priced.subtotal,
-    discountAmount,
-    totalAmount: Math.max(0, priced.subtotal - discountAmount),
+    discount: priced.discount,
+    total: priced.total,
+    discountAmount: priced.discount,
+    totalAmount: priced.total,
     couponCode: coupon ? coupon.code : null,
     holdMinutes: policy.HOLD_MINUTES,
   };
@@ -10578,16 +10596,22 @@ const api = {
       const policy = window.SZPaymentPolicy;
       const dayOfWeek = policy.getGmt7DayOfWeek(dateStr);
 
+      const targetDate = new Date(`${dateStr}T00:00:00Z`);
+      const previousDateStr = new Date(targetDate.getTime() - 24 * 60 * 60 * 1000)
+        .toISOString()
+        .slice(0, 10);
       const courtsAvailability = courts.map((court) => {
         const courtBookings = db.bookings.filter(
           (b) =>
             b.courtId === court.id &&
-            String(b.bookingDate).slice(0, 10) === dateStr &&
+            [dateStr, previousDateStr].includes(String(b.bookingDate).slice(0, 10)) &&
             ['PENDING', 'CONFIRMED'].includes(b.status)
         );
         const slots = pricing.buildSlots(openTime, closeTime, pricing.SLOT_MINUTES).map((slot) => {
-          const bookedItem = courtBookings.find(
-            (b) => slot.startTime < b.endTime && slot.endTime > b.startTime
+          const bookedItem = courtBookings.find((b) =>
+            pricing
+              .getOccupiedRangesOnDate(b.bookingDate, b.startTime, b.endTime, dateStr)
+              .some((range) => pricing.rangesOverlap(slot, range))
           );
           const priced = pricing.getSlotPrice(court.priceRules || [], slot.startTime, dayOfWeek);
           return {
@@ -10722,15 +10746,43 @@ const api = {
     if (cleanPath === '/bookings' && method === 'POST') {
       const quote = buildFallbackQuote(db, body);
 
-      // Chống trùng lịch: đơn PENDING (còn hạn giữ chỗ) hoặc CONFIRMED đều chiếm slot
-      const conflict = db.bookings.find(
-        (b) =>
-          Number(b.courtId) === Number(quote.courtId) &&
-          String(b.bookingDate).slice(0, 10) === quote.bookingDate &&
-          ['PENDING', 'CONFIRMED'].includes(b.status) &&
-          quote.startTime < b.endTime &&
-          quote.endTime > b.startTime
+      // Chống trùng lịch: đơn PENDING (còn hạn giữ chỗ) hoặc CONFIRMED đều chiếm slot.
+      // So sánh theo đoạn thời gian thực tế để bắt cả khung giờ qua nửa đêm.
+      const pricingForConflict = window.SZPricing;
+      const quoteDate = new Date(`${quote.bookingDate}T00:00:00Z`);
+      const conflictDates = [
+        quote.bookingDate,
+        new Date(quoteDate.getTime() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+      ].filter(
+        (dateStr) =>
+          pricingForConflict.getOccupiedRangesOnDate(
+            quote.bookingDate,
+            quote.startTime,
+            quote.endTime,
+            dateStr
+          ).length > 0
       );
+      const conflict = db.bookings.find((b) => {
+        if (Number(b.courtId) !== Number(quote.courtId)) return false;
+        if (!['PENDING', 'CONFIRMED'].includes(b.status)) return false;
+        return conflictDates.some((dateStr) => {
+          const candidateRanges = pricingForConflict.getOccupiedRangesOnDate(
+            quote.bookingDate,
+            quote.startTime,
+            quote.endTime,
+            dateStr
+          );
+          const existingRanges = pricingForConflict.getOccupiedRangesOnDate(
+            b.bookingDate,
+            b.startTime,
+            b.endTime,
+            dateStr
+          );
+          return candidateRanges.some((candidate) =>
+            existingRanges.some((existing) => pricingForConflict.rangesOverlap(candidate, existing))
+          );
+        });
+      });
       if (conflict) {
         throw new Error('Khung giờ bạn chọn vừa có người đặt trước! Vui lòng chọn khung giờ khác.');
       }

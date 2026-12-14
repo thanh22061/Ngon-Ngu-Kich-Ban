@@ -181,6 +181,8 @@ async function getAvailability(req, res, next) {
               },
               select: {
                 id: true,
+                courtId: true,
+                bookingDate: true,
                 startTime: true,
                 endTime: true,
                 status: true,
@@ -200,6 +202,24 @@ async function getAvailability(req, res, next) {
     const closeTime = venue.closeTime || '23:00';
     const dayOfWeek = policy.getGmt7DayOfWeek(targetDateStr);
 
+    // Booking đêm hôm trước còn chiếm giờ sáng hôm nay.
+    const previousDate = new Date(targetDate.getTime() - 24 * 60 * 60 * 1000);
+    const carryoverBookings = await prisma.booking.findMany({
+      where: {
+        bookingDate: previousDate,
+        status: { in: ['PENDING', 'CONFIRMED'] },
+      },
+      select: {
+        id: true,
+        courtId: true,
+        bookingDate: true,
+        startTime: true,
+        endTime: true,
+        status: true,
+        holdExpiresAt: true,
+      },
+    });
+
     // Slot hiển thị 30 phút, cùng nguồn công thức với lúc chốt giá.
     let displaySlots = [];
     try {
@@ -208,16 +228,26 @@ async function getAvailability(req, res, next) {
       return next(ApiError.badRequest(error.message));
     }
 
+    const isActiveBooking = (booking) =>
+      booking.status === 'CONFIRMED' ||
+      (booking.status === 'PENDING' && !policy.isHoldExpired(booking.holdExpiresAt, now));
+
     const courtsAvailability = venue.courts.map((court) => {
-      const activeBookings = (court.bookings || []).filter(
-        (b) =>
-          b.status === 'CONFIRMED' ||
-          (b.status === 'PENDING' && !policy.isHoldExpired(b.holdExpiresAt, now))
-      );
+      const activeBookings = [
+        ...(court.bookings || []),
+        ...carryoverBookings.filter((booking) => Number(booking.courtId) === Number(court.id)),
+      ].filter(isActiveBooking);
 
       const slots = displaySlots.map((slot) => {
-        const bookedItem = activeBookings.find(
-          (b) => slot.startTime < b.endTime && slot.endTime > b.startTime
+        const bookedItem = activeBookings.find((booking) =>
+          pricing
+            .getOccupiedRangesOnDate(
+              booking.bookingDate,
+              booking.startTime,
+              booking.endTime,
+              targetDateStr
+            )
+            .some((range) => pricing.rangesOverlap(slot, range))
         );
         const rulePrice = pricing.getSlotPrice(court.priceRules, slot.startTime, dayOfWeek);
 

@@ -4,11 +4,11 @@
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory();
+    module.exports = factory(require('./pricing'));
   } else {
-    root.SZPaymentPolicy = factory();
+    root.SZPaymentPolicy = factory(root.SZPricing);
   }
-})(typeof self !== 'undefined' ? self : this, function () {
+})(typeof self !== 'undefined' ? self : this, function (pricing) {
   const BOOKING_STATUS = Object.freeze({
     PENDING: 'PENDING',
     CONFIRMED: 'CONFIRMED',
@@ -33,7 +33,8 @@
   const HOLD_MINUTES = 15;
   const REFUND_MIN_HOURS = 2;
   const MS_PER_HOUR = 60 * 60 * 1000;
-  const GMT7_OFFSET_MINUTES = 7 * 60;
+  // Múi giờ nghiệp vụ khai báo một lần ở shared/pricing.js.
+  const GMT7_OFFSET_MINUTES = pricing.GMT7_OFFSET_MINUTES;
 
   const BOOKING_TRANSITIONS = Object.freeze({
     [BOOKING_STATUS.PENDING]: [
@@ -121,11 +122,9 @@
     );
   }
 
+  // Một nguồn duy nhất cho lịch GMT+7 nằm ở shared/pricing.js.
   function getGmt7DayOfWeek(bookingDate) {
-    const dateParts = String(bookingDate).slice(0, 10).split('-').map(Number);
-    if (dateParts.length !== 3 || dateParts.some((n) => !Number.isFinite(n))) return null;
-    const [year, month, day] = dateParts;
-    return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+    return pricing.getGmt7DayOfWeek(bookingDate);
   }
 
   function hoursUntil(startAt, now) {

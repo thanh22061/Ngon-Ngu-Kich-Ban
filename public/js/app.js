@@ -51,7 +51,6 @@ const app = {
     courtType: '',
     selectedSlots: [],
     couponCode: '',
-    discountAmount: 0,
     quote: null,
     paymentMethod: 'VIETQR',
     note: '',
@@ -138,6 +137,38 @@ const app = {
 
   formatVNDRaw(amount) {
     return Number(amount || 0).toLocaleString('vi-VN') + 'đ';
+  },
+
+  /** Hiển thị rút gọn dạng "220k" cho nhãn nhỏ trên bản đồ/lịch. */
+  formatVNDShort(amount) {
+    if (amount === null || amount === undefined || amount === '') return '—';
+    return `${Math.round(Number(amount) / 1000)}k`;
+  },
+
+  /** Số giờ của khung giờ đã chọn: ưu tiên durationMinutes server tính. */
+  getSelectionHours(quote, slots) {
+    if (quote && Number.isFinite(Number(quote.durationMinutes))) {
+      return Number(quote.durationMinutes) / 60;
+    }
+    const slotMinutes = (window.SZPricing && window.SZPricing.SLOT_MINUTES) || 30;
+    return ((slots ? slots.length : 0) * slotMinutes) / 60;
+  },
+
+  /** Giá thấp nhất lấy từ shared/pricing — frontend không tự tính giá. */
+  getMinHourlyPrice(priceRules) {
+    return window.SZPricing ? window.SZPricing.getMinHourlyPrice(priceRules) : null;
+  },
+
+  getVenueMinHourlyPrice(venue) {
+    const court = (venue && venue.courts && venue.courts[0]) || {};
+    return this.getMinHourlyPrice(court.priceRules || []);
+  },
+
+  formatHourlyPrice(price, unit = 'h') {
+    if (price === null || price === undefined) {
+      return '<span class="text-slate-400">Đang cập nhật</span>';
+    }
+    return `${this.formatVND(price)}<span class="text-xs font-normal text-slate-400">/${unit}</span>`;
   },
 
   getSportSvg(slug, className = 'w-5 h-5') {
@@ -485,14 +516,14 @@ const app = {
       const vClean = this.removeVietnameseTones(v.name);
       const addrClean = this.removeVietnameseTones(v.address + ' ' + v.district);
       if (vClean.includes(cleanQ) || addrClean.includes(cleanQ)) {
-        const minPrice = v.courts?.[0]?.priceRules?.[0]?.price || 150000;
+        const minPrice = this.getVenueMinHourlyPrice(v);
         results.push({
           type: 'venue',
           badge: 'Cụm sân',
           badgeColor: 'bg-blue-100 text-blue-800',
           title: v.name,
           icon: v.sport?.icon || '🏟️',
-          subtitle: `📍 Quận ${v.district} • Giá từ ${this.formatVND(minPrice)}/h`,
+          subtitle: `📍 Quận ${v.district} • Giá từ ${this.formatHourlyPrice(minPrice)}`,
           slug: v.slug,
           id: v.id,
         });
@@ -750,17 +781,14 @@ const app = {
       const coverImg =
         (firstCourt.images && firstCourt.images[0] && firstCourt.images[0].imageUrl) ||
         'https://images.unsplash.com/photo-1529900748604-07564a03e7a6?auto=format&fit=crop&w=900&q=80';
-      const minPrice =
-        firstCourt.priceRules && firstCourt.priceRules.length > 0
-          ? Math.min(...firstCourt.priceRules.map((r) => Number(r.price)))
-          : 150000;
+      const minPrice = this.getMinHourlyPrice(firstCourt.priceRules || []);
 
       const markerIcon = L.divIcon({
         className: '',
         html: `
           <div class="sz-map-marker cursor-pointer" id="map-pin-${v.id}">
             <span>${v.sport?.icon || '🏟️'}</span>
-            <span>${Math.round(minPrice / 1000)}k</span>
+            <span>${this.formatVNDShort(minPrice)}</span>
           </div>
         `,
         iconSize: [0, 0],
@@ -795,7 +823,7 @@ const app = {
             <div class="flex items-center justify-between mt-2 pt-2 border-t border-slate-100">
               <div>
                 <span class="text-[9px] text-slate-400 block">Giá từ</span>
-                <span class="text-xs font-black text-[#0f3d26]">${this.formatVND(minPrice)}/h</span>
+                <span class="text-xs font-black text-[#0f3d26]">${this.formatHourlyPrice(minPrice)}</span>
               </div>
               <span class="text-[10px] text-slate-500">🕒 ${v.openTime} - ${v.closeTime}</span>
             </div>
@@ -1542,10 +1570,7 @@ const app = {
       .map((v) => {
         const firstCourt = (v.courts && v.courts[0]) || {};
         const coverImg = this.getVenueImages(v).cover;
-        const minPrice =
-          firstCourt.priceRules && firstCourt.priceRules.length > 0
-            ? Math.min(...firstCourt.priceRules.map((r) => Number(r.price)))
-            : 150000;
+        const minPrice = this.getMinHourlyPrice(firstCourt.priceRules || []);
         const { lat, lng } = this.getVenueCoordinates(v);
         const gmapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
 
@@ -1632,7 +1657,7 @@ const app = {
             <div class="pt-3 border-t border-slate-100 flex items-center justify-between">
               <div>
                 <span class="text-[10px] text-slate-400 block font-medium">Giá chỉ từ</span>
-                <span class="font-display font-black text-base text-brand-800">${this.formatVND(minPrice)}<span class="text-xs font-normal text-slate-400">/h</span></span>
+                <span class="font-display font-black text-base text-brand-800">${this.formatHourlyPrice(minPrice)}</span>
               </div>
               <button
                 onclick="app.navigate('venue-detail', '${v.slug}')"
@@ -1744,9 +1769,9 @@ const app = {
     // Áp dụng sắp xếp theo sortBy
     if (this.filters.sortBy === 'price-asc') {
       list.sort((a, b) => {
-        const pa = a.courts?.[0]?.priceRules?.[0]?.price || 150000;
-        const pb = b.courts?.[0]?.priceRules?.[0]?.price || 150000;
-        return pa - pb;
+        const pa = this.getVenueMinHourlyPrice(a);
+        const pb = this.getVenueMinHourlyPrice(b);
+        return (pa === null ? Infinity : pa) - (pb === null ? Infinity : pb);
       });
     } else if (this.filters.sortBy === 'rating-desc') {
       list.sort((a, b) => (b.ratingAvg || 0) - (a.ratingAvg || 0));
@@ -1987,10 +2012,7 @@ const app = {
       .map((v) => {
         const firstCourt = (v.courts && v.courts[0]) || {};
         const coverImg = this.getVenueImages(v).cover;
-        const minPrice =
-          firstCourt.priceRules && firstCourt.priceRules.length > 0
-            ? Math.min(...firstCourt.priceRules.map((r) => Number(r.price)))
-            : 150000;
+        const minPrice = this.getMinHourlyPrice(firstCourt.priceRules || []);
         const courtCount = (v.courts || []).length;
         const { lat, lng } = this.getVenueCoordinates(v);
         const gmapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
@@ -2073,7 +2095,7 @@ const app = {
             <div class="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
               <div class="flex items-baseline gap-1.5">
                 <span class="text-xs text-slate-400">Giá thuê từ:</span>
-                <span class="font-display font-black text-base sm:text-lg text-brand-800">${this.formatVND(minPrice)}<span class="text-xs font-normal text-slate-400">/h</span></span>
+                <span class="font-display font-black text-base sm:text-lg text-brand-800">${this.formatHourlyPrice(minPrice)}</span>
               </div>
               <div class="flex items-center gap-2">
                 <a
@@ -2290,7 +2312,6 @@ const app = {
       this.bookingDraft.courtName = venue.courts && venue.courts[0] ? venue.courts[0].name : '';
       this.bookingDraft.courtType = venue.courts && venue.courts[0] ? venue.courts[0].courtType : '';
       this.bookingDraft.selectedSlots = [];
-      this.bookingDraft.discountAmount = 0;
       this.bookingDraft.couponCode = '';
 
       const avail = await api.request(`/venues/${venue.id}/availability?date=${this.bookingDraft.date}`);
@@ -2316,10 +2337,19 @@ const app = {
     const subImg1 = venueImgs.sub1;
     const subImg2 = venueImgs.sub2;
 
-    const minPrice =
-      firstCourt.priceRules && firstCourt.priceRules.length > 0
-        ? Math.min(...firstCourt.priceRules.map((r) => Number(r.price)))
-        : 150000;
+    const minPrice = this.getMinHourlyPrice(firstCourt.priceRules || []);
+
+    // Bảng giá chỉ hiển thị rule thật từ DB, không suy diễn thêm giá.
+    const priceRules = [];
+    const seenRules = new Set();
+    courts.forEach((court) => {
+      (court.priceRules || []).forEach((rule) => {
+        const key = `${rule.startTime}|${rule.endTime}|${rule.dayOfWeek ?? ''}|${rule.price}|${rule.name || ''}`;
+        if (seenRules.has(key)) return;
+        seenRules.add(key);
+        priceRules.push(rule);
+      });
+    });
 
     // Lấy reviews
     const allReviews = [];
@@ -2451,7 +2481,7 @@ const app = {
               <div class="mt-4">
                 <span class="text-xs text-slate-500 block">Giá từ</span>
                 <div class="font-display font-black text-3xl sm:text-4xl text-[#0f3d26] tracking-tight">
-                  ${this.formatVND(minPrice)}<span class="text-sm font-semibold text-slate-400">/giờ</span>
+                  ${this.formatHourlyPrice(minPrice, 'giờ')}
                 </div>
               </div>
 
@@ -2607,7 +2637,7 @@ const app = {
                 ${courts
                   .map((c) => {
                     const isSelected = this.bookingDraft.courtId === c.id;
-                    const courtNormalPrice = c.priceRules?.[0]?.price || minPrice;
+                    const courtNormalPrice = this.getMinHourlyPrice(c.priceRules || []);
                     return `
                     <button
                       onclick="app.selectCourtSub(${c.id}, '${c.name.replace(/'/g, "\\'")}', '${c.courtType}')"
@@ -2623,7 +2653,7 @@ const app = {
                       </div>
                       <div class="w-full flex items-center justify-between mt-2 pt-2 border-t border-slate-100">
                         <span class="text-[11px] text-slate-500">${c.courtType || 'Tiêu chuẩn'}</span>
-                        <span class="text-[11px] font-black text-brand-800 tabular-nums">${this.formatVNDRaw(courtNormalPrice)}/h</span>
+                        <span class="text-[11px] font-black text-brand-800 tabular-nums">${courtNormalPrice === null ? 'Đang cập nhật' : `${this.formatVNDRaw(courtNormalPrice)}/h`}</span>
                       </div>
                     </button>
                   `;
@@ -2685,8 +2715,8 @@ const app = {
           <div class="col-span-12 lg:col-span-8 bento-card p-6 sm:p-7">
             <div class="flex items-center justify-between mb-2">
               <div>
-                <h3 class="font-display font-extrabold text-base text-slate-900">Bảng giá cố định niêm yết</h3>
-                <p class="text-xs text-slate-500">Minh bạch 100%, không phụ thu bất ngờ trong ngày</p>
+                <h3 class="font-display font-extrabold text-base text-slate-900">Bảng giá niêm yết</h3>
+                <p class="text-xs text-slate-500">Lấy trực tiếp từ cấu hình giá của sân, không phụ thu ẩn</p>
               </div>
               <span class="text-[10px] font-bold text-slate-400">Đơn vị: VNĐ / giờ</span>
             </div>
@@ -2695,36 +2725,34 @@ const app = {
               <table class="w-full text-left text-xs border-collapse">
                 <thead>
                   <tr class="bg-slate-50 text-slate-600 border-b border-slate-200">
-                    <th class="py-3 px-4 font-bold rounded-l-xl">Khung giờ hoạt động</th>
-                    <th class="py-3 px-4 font-bold">Thứ 2 - Thứ 6</th>
-                    <th class="py-3 px-4 font-bold rounded-r-xl">Thứ 7 - Chủ Nhật</th>
+                    <th class="py-3 px-4 font-bold rounded-l-xl">Khung giờ</th>
+                    <th class="py-3 px-4 font-bold">Tên khung giá</th>
+                    <th class="py-3 px-4 font-bold">Áp dụng</th>
+                    <th class="py-3 px-4 font-bold rounded-r-xl text-right">Giá</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100 text-slate-700">
-                  <tr class="hover:bg-slate-50/50 transition">
-                    <td class="py-3 px-4 font-medium flex items-center gap-2">
-                      <span class="w-2 h-2 rounded-full bg-slate-300"></span>
-                      <span>06:00 - 17:00 (Giờ thường)</span>
-                    </td>
-                    <td class="py-3 px-4 font-bold text-slate-900 tabular-nums">${this.formatVND(minPrice)}/h</td>
-                    <td class="py-3 px-4 font-bold text-slate-900 tabular-nums">${this.formatVND(minPrice)}/h</td>
-                  </tr>
-                  <tr class="bg-brand-50/30 hover:bg-brand-50/60 transition">
-                    <td class="py-3 px-4 font-bold text-brand-900 flex items-center gap-2">
-                      <span class="w-2 h-2 rounded-full bg-orange-500"></span>
-                      <span>17:00 - 22:00 (Giờ vàng cao điểm)</span>
-                    </td>
-                    <td class="py-3 px-4 font-black text-brand-800 tabular-nums">${this.formatVND(minPrice * 1.45)}/h</td>
-                    <td class="py-3 px-4 font-black text-brand-800 tabular-nums">${this.formatVND(minPrice * 1.45)}/h</td>
-                  </tr>
-                  <tr class="hover:bg-slate-50/50 transition">
-                    <td class="py-3 px-4 font-medium flex items-center gap-2">
-                      <span class="w-2 h-2 rounded-full bg-slate-300"></span>
-                      <span>22:00 - 23:30 (Đêm muộn)</span>
-                    </td>
-                    <td class="py-3 px-4 font-bold text-slate-900 tabular-nums">${this.formatVND(minPrice)}/h</td>
-                    <td class="py-3 px-4 font-bold text-slate-900 tabular-nums">${this.formatVND(minPrice)}/h</td>
-                  </tr>
+                  ${
+                    priceRules.length
+                      ? priceRules
+                          .map((rule) => {
+                            const dayValue = rule.dayOfWeek;
+                            const dayLabel =
+                              dayValue === null || dayValue === undefined
+                                ? 'Tất cả các ngày'
+                                : ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'][Number(dayValue) % 7];
+                            return `
+                              <tr class="${rule.isPeak ? 'bg-brand-50/30' : 'hover:bg-slate-50/50'} transition">
+                                <td class="py-3 px-4 font-bold text-slate-900 tabular-nums">${rule.startTime} - ${rule.endTime}</td>
+                                <td class="py-3 px-4 font-medium">${rule.name || 'Giờ thường'}</td>
+                                <td class="py-3 px-4 text-slate-500">${dayLabel}</td>
+                                <td class="py-3 px-4 font-black text-brand-800 tabular-nums text-right">${this.formatVND(rule.price)}/h</td>
+                              </tr>
+                            `;
+                          })
+                          .join('')
+                      : '<tr><td class="py-4 px-4 text-slate-400" colspan="4">Sân chưa cấu hình bảng giá.</td></tr>'
+                  }
                 </tbody>
               </table>
             </div>
@@ -2915,8 +2943,6 @@ const app = {
         }),
       });
       this.bookingDraft.quote = res.quote;
-      this.bookingDraft.discountAmount = Number(res.quote.discountAmount || 0);
-      this.bookingDraft.totalAmount = Number(res.quote.totalAmount || 0);
       this.updateBookingSummaryBox();
       if (this.currentPage === 'checkout') {
         this.renderCheckoutPage();
@@ -2979,7 +3005,7 @@ const app = {
                     : ''
                 }
                 <div class="text-xs font-extrabold tabular-nums">${slot.startTime}</div>
-                <div class="text-[10px] ${isSelected ? 'text-white font-black' : 'text-brand-800 font-bold'} tabular-nums mt-0.5">${Number(slot.price / 1000)}k</div>
+                <div class="text-[10px] ${isSelected ? 'text-white font-black' : 'text-brand-800 font-bold'} tabular-nums mt-0.5">${this.formatVNDShort(slot.price)}</div>
               </button>
             `;
           })
@@ -3006,7 +3032,7 @@ const app = {
     const quote = this.bookingDraft.quote;
     const startTime = slots[0].startTime;
     const endTime = slots[slots.length - 1].endTime;
-    const hours = quote ? quote.durationMinutes / 60 : slots.length / 2;
+    const hours = this.getSelectionHours(quote, slots);
 
     box.innerHTML = `
       <div class="space-y-2.5 text-xs">
@@ -3023,18 +3049,18 @@ const app = {
           <span class="font-bold text-slate-800 tabular-nums">${quote ? this.formatVND(quote.subtotal) : 'Đang tính...'}</span>
         </div>
         ${
-          quote && quote.discountAmount > 0
+          quote && quote.discount > 0
             ? `
           <div class="flex justify-between items-center text-emerald-700">
             <span>Giảm giá (${this.bookingDraft.couponCode}):</span>
-            <span class="font-black tabular-nums">-${this.formatVND(quote.discountAmount)}</span>
+            <span class="font-black tabular-nums">-${this.formatVND(quote.discount)}</span>
           </div>
         `
             : ''
         }
         <div class="flex justify-between items-center pt-2 border-t border-slate-100 text-sm">
           <span class="font-extrabold text-slate-900">Tổng cộng:</span>
-          <span class="font-display font-black text-brand-800 text-base tabular-nums">${quote ? this.formatVND(quote.totalAmount) : 'Đang tính...'}</span>
+          <span class="font-display font-black text-brand-800 text-base tabular-nums">${quote ? this.formatVND(quote.total) : 'Đang tính...'}</span>
         </div>
         <div class="flex justify-between items-center p-3 rounded-xl bg-amber-50 text-amber-900 border border-amber-200/80 text-xs">
           <div class="flex items-center gap-1.5 font-bold">
@@ -3082,7 +3108,7 @@ const app = {
     }
     const startTime = slots[0].startTime;
     const endTime = slots[slots.length - 1].endTime;
-    const hours = quote ? quote.durationMinutes / 60 : slots.length / 2;
+    const hours = this.getSelectionHours(quote, slots);
 
     container.innerHTML = `
       <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
@@ -3263,18 +3289,18 @@ const app = {
                 <span class="font-semibold text-slate-800">${quote ? this.formatVND(quote.subtotal) : 'Đang tính...'}</span>
               </div>
               ${
-                quote && quote.discountAmount > 0
+                quote && quote.discount > 0
                   ? `
                 <div class="flex justify-between text-emerald-700">
                   <span>Mã giảm giá (${this.bookingDraft.couponCode}):</span>
-                  <span class="font-bold">-${this.formatVND(quote.discountAmount)}</span>
+                  <span class="font-bold">-${this.formatVND(quote.discount)}</span>
                 </div>
               `
                   : ''
               }
               <div class="flex justify-between pt-2 border-t border-slate-100 text-sm">
                 <span class="font-extrabold text-slate-900">Tổng thanh toán:</span>
-                <span class="font-black text-brand-800 text-base">${quote ? this.formatVND(quote.totalAmount) : 'Đang tính...'}</span>
+                <span class="font-black text-brand-800 text-base">${quote ? this.formatVND(quote.total) : 'Đang tính...'}</span>
               </div>
               <div class="flex justify-between p-3 rounded-2xl bg-amber-50 text-amber-900 border border-amber-200">
                 <span class="font-semibold">Thời gian giữ chỗ:</span>
@@ -3320,8 +3346,7 @@ const app = {
       });
       this.bookingDraft.couponCode = code;
       this.bookingDraft.quote = res.quote;
-      this.bookingDraft.discountAmount = Number(res.quote.discountAmount || 0);
-      this.toast(`Áp dụng mã ${code} giảm ${this.formatVND(res.quote.discountAmount)}!`);
+      this.toast(`Áp dụng mã ${code} giảm ${this.formatVND(res.quote.discount)}!`);
       this.renderCheckoutPage();
     } catch (e) {
       this.toast(e.message, 'error');
@@ -3366,7 +3391,6 @@ const app = {
 
       this.toast(`Đặt sân thành công! Mã đơn: ${res.booking.bookingCode}`);
       this.bookingDraft.quote = null;
-      this.bookingDraft.discountAmount = 0;
       this.bookingDraft.couponCode = '';
       await this.loadNotifications();
 
@@ -4141,7 +4165,7 @@ const app = {
                         <div>
                           <div class="font-bold text-slate-800">${c.name} <span class="font-normal text-slate-400">(${c.courtType})</span></div>
                           <div class="text-[11px] text-slate-500 mt-0.5">
-                            ${(c.priceRules || []).map((r) => `${r.startTime}-${r.endTime}: ${Number(r.price / 1000)}k`).join(' | ')}
+                            ${(c.priceRules || []).map((r) => `${r.startTime}-${r.endTime}: ${this.formatVNDShort(r.price)}`).join(' | ')}
                           </div>
                         </div>
                         <div class="flex items-center gap-1.5">

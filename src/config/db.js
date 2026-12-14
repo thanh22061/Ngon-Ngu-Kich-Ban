@@ -117,7 +117,9 @@ const COLUMN_MAPS = {
   coupons: {
     id: 'id',
     code: 'code',
+    discountType: 'discount_type',
     discountPercent: 'discount_percent',
+    discountAmount: 'discount_amount',
     maxDiscount: 'max_discount',
     minOrderAmount: 'min_order_amount',
     validFrom: 'valid_from',

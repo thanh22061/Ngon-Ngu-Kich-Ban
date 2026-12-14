@@ -296,7 +296,9 @@ model Review {
 model Coupon {
   id              Int       @id @default(autoincrement())
   code            String    @unique @db.VarChar(50)
+  discountType    String    @default("PERCENT") @map("discount_type") @db.VarChar(20)
   discountPercent Int       @map("discount_percent")
+  discountAmount  Decimal?  @map("discount_amount") @db.Decimal(10, 2)
   maxDiscount     Decimal?  @map("max_discount") @db.Decimal(10, 2)
   minOrderAmount  Decimal?  @map("min_order_amount") @db.Decimal(10, 2)
   validFrom       DateTime  @default(now()) @map("valid_from")

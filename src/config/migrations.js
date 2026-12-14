@@ -71,6 +71,29 @@ const PAYMENT_REWRITE_SQL = `
     SET subtotal_amount = total_amount
     WHERE subtotal_amount = 0 AND total_amount > 0;
 
+    /* Chuẩn hóa tiền cũ về số nguyên VND. Chỉ sửa dữ liệu vi phạm bất biến,
+       không tự đoán lại giá của đơn cũ (giá phụ thuộc bảng giá từng thời điểm). */
+    UPDATE dbo.bookings
+    SET subtotal_amount = ROUND(subtotal_amount, 0),
+        discount_amount = ROUND(discount_amount, 0),
+        total_amount = ROUND(total_amount, 0),
+        paid_amount = ROUND(paid_amount, 0),
+        refund_amount = ROUND(refund_amount, 0)
+    WHERE subtotal_amount <> ROUND(subtotal_amount, 0)
+       OR discount_amount <> ROUND(discount_amount, 0)
+       OR total_amount <> ROUND(total_amount, 0)
+       OR paid_amount <> ROUND(paid_amount, 0)
+       OR refund_amount <> ROUND(refund_amount, 0);
+
+    UPDATE dbo.bookings
+    SET discount_amount = subtotal_amount
+    WHERE subtotal_amount > 0 AND discount_amount > subtotal_amount;
+
+    UPDATE dbo.bookings
+    SET total_amount = subtotal_amount - discount_amount
+    WHERE subtotal_amount > 0
+      AND total_amount <> subtotal_amount - discount_amount;
+
     UPDATE dbo.bookings
     SET start_at = DATEADD(MINUTE, -420,
       CONVERT(DATETIME2, CONCAT(CONVERT(VARCHAR(10), booking_date, 120), 'T', start_time, ':00')))
@@ -122,6 +145,23 @@ const PAYMENT_REWRITE_SQL = `
     UPDATE dbo.payments
     SET refund_amount = amount, refunded_at = ISNULL(refunded_at, GETDATE())
     WHERE status = 'REFUNDED' AND refund_amount IS NULL;
+  END
+
+  /* ---------- coupons: mã giảm theo % hoặc số tiền cố định ---------- */
+  IF OBJECT_ID('dbo.coupons', 'U') IS NOT NULL
+  BEGIN
+    IF COL_LENGTH('dbo.coupons', 'discount_type') IS NULL
+      ALTER TABLE dbo.coupons ADD [discount_type] VARCHAR(20) NOT NULL CONSTRAINT [DF_coupons_discount_type] DEFAULT 'PERCENT';
+    IF COL_LENGTH('dbo.coupons', 'discount_amount') IS NULL
+      ALTER TABLE dbo.coupons ADD [discount_amount] DECIMAL(10,2) NULL;
+
+    UPDATE dbo.coupons
+    SET discount_type = 'PERCENT'
+    WHERE discount_type IS NULL OR discount_type = '';
+
+    UPDATE dbo.coupons
+    SET discount_type = 'FIXED', discount_percent = 0
+    WHERE discount_type = 'FIXED' AND discount_percent <> 0;
   END
 
   /* ---------- booking_slots ---------- */
