@@ -156,17 +156,11 @@ function updateCouponUsage(couponId, delta, now, deps) {
   return parseAffected(helpers.executeRaw(sql));
 }
 
-function executeBatch(statements, deps) {
-  const helpers = resolveDeps(deps);
-  return helpers.executeRaw(Array.isArray(statements) ? statements.join('\n') : statements);
-}
-
 module.exports = {
   updateWhereStatus,
   insertRows,
   insertOrConflict,
   updateCouponUsage,
-  executeBatch,
   parseAffected,
   isDuplicateKeyError,
 };
