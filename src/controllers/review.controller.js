@@ -29,8 +29,8 @@ async function recalculateVenueRating(tx, venueId) {
  */
 async function list(req, res, next) {
   try {
-    const { venueId, courtId, page = 1, limit = 10 } = req.query;
-    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const { venueId, courtId } = req.query;
+    const { page, limit, skip } = ApiResponse.parsePagination(req.query, 10);
 
     const where = {
       ...(courtId ? { courtId: parseInt(courtId) } : {}),
@@ -41,7 +41,7 @@ async function list(req, res, next) {
       prisma.review.findMany({
         where,
         skip,
-        take: parseInt(limit),
+        take: limit,
         include: {
           user: { select: { id: true, fullName: true, avatar: true } },
           court: { select: { id: true, name: true, venueId: true } },
@@ -55,7 +55,7 @@ async function list(req, res, next) {
       res,
       {
         reviews,
-        pagination: { page: parseInt(page), limit: parseInt(limit), total },
+        pagination: { page, limit, total },
       },
       'Lấy danh sách đánh giá thành công'
     );

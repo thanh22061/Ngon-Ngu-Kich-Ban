@@ -6,6 +6,9 @@ const prisma = require('../config/db');
 const { createLlmClient } = require('./llmClient');
 const { createChatContext } = require('./chatContext');
 const { createChatTools } = require('./chatTools');
+const { isAdmin } = require('../config/roles');
+const paymentPolicy = require('../../shared/paymentPolicy');
+const pricing = require('../../shared/pricing');
 
 const SPORT_KEYWORDS = [
   { key: 'pickleball', patterns: ['pickleball', 'pickle', 'píc'] },
@@ -62,9 +65,9 @@ async function buildLocalFallbackReply(text, actor, chatTools) {
     const hold = policy.holdMinutes || 10;
     return (
       '**Chính sách đặt sân & hoàn hủy SportZone:**\n' +
-      `• **Giữ chỗ tạm thời:** ${hold} phút kể từ khi tạo đơn PENDING.\n` +
+      `• **Giữ chỗ tạm thời:** ${hold} phút kể từ khi tạo đơn ${paymentPolicy.BOOKING_STATUS.PENDING}.\n` +
       '• **Phương thức thanh toán:** VNPay Sandbox, chuyển khoản VietQR, hoặc tiền mặt tại sân.\n' +
-      '• **Hoàn tiền khi hủy:** Hủy trước giờ chơi tối thiểu **2 tiếng** sẽ được hoàn **100%** số tiền đã thanh toán (Admin đối chiếu & xác nhận chuyển hoàn).'
+      `• **Hoàn tiền khi hủy:** Hủy trước giờ chơi tối thiểu **${paymentPolicy.REFUND_MIN_HOURS} tiếng** sẽ được hoàn **100%** số tiền đã thanh toán (Admin đối chiếu & xác nhận chuyển hoàn).`
     );
   }
 
@@ -79,7 +82,7 @@ async function buildLocalFallbackReply(text, actor, chatTools) {
     }
     const lines = active.slice(0, 6).map((c) => {
       const val =
-        c.discountType === 'FIXED' || (c.discountAmount && !c.discountPercent)
+        c.discountType === pricing.COUPON_DISCOUNT_TYPES.FIXED || (c.discountAmount && !c.discountPercent)
           ? `giảm **${Number(c.discountAmount || c.discountValue || 0).toLocaleString('vi-VN')}đ**`
           : `giảm **${c.discountPercent || c.discountValue || 0}%**`;
       return `• **${c.code}**: ${val}`;
@@ -106,7 +109,7 @@ async function buildLocalFallbackReply(text, actor, chatTools) {
 
   // 5. Thống kê Admin
   if (/(thong ke|tong quan he thong|bao cao|admin summary)/.test(norm)) {
-    if (actor?.user?.role !== 'ADMIN') {
+    if (!isAdmin(actor?.user)) {
       return 'Chức năng xem thống kê hệ thống chỉ dành cho tài khoản **Quản trị viên (ADMIN)**.';
     }
     const summary = await chatTools.executeTool('getAdminSummary', {}, { user: actor.user });

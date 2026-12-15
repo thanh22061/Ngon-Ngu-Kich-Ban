@@ -3,6 +3,7 @@ const { JWT_SECRET } = require('../config/environment');
 const ApiError = require('../utils/apiError');
 const prisma = require('../config/db');
 const twoFactor = require('../utils/twoFactor');
+const { isUserBlocked } = require('../validators/auth.validator');
 
 function extractBearerToken(req) {
   const authHeader = req.headers && req.headers.authorization;
@@ -37,7 +38,7 @@ async function authenticate(req, res, next) {
       include: { role: true },
     });
 
-    if (!user || user.status === 'BANNED' || user.status === 'INACTIVE') {
+    if (!user || isUserBlocked(user)) {
       throw ApiError.unauthorized('Tài khoản không tồn tại hoặc đã bị khóa');
     }
 

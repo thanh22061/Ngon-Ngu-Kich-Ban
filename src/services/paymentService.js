@@ -3,7 +3,6 @@ const defaultHelpers = require('../utils/dbHelpers');
 const vnpay = require('../utils/vnpay');
 const policy = require('../../shared/paymentPolicy');
 const ApiError = require('../utils/apiError');
-const { isAdmin } = require('../config/roles');
 const { assertBookingAccess } = require('../utils/bookingAccess');
 const notificationService = require('./notificationService');
 const couponService = require('./couponService');
@@ -447,5 +446,4 @@ module.exports = {
   requestRefund,
   confirmRefund,
   recordTransferNotice,
-  resolve,
 };

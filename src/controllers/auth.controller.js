@@ -1,5 +1,4 @@
 const bcrypt = require('bcryptjs');
-const { BASE_URL } = require('../config/environment');
 const prisma = require('../config/db');
 const ApiError = require('../utils/apiError');
 const ApiResponse = require('../utils/apiResponse');
@@ -8,6 +7,8 @@ const { ROLES } = require('../config/roles');
 const twoFactor = require('../utils/twoFactor');
 const mailer = require('../utils/mailer');
 const googleAuth = require('../utils/googleAuth');
+const { buildUploadUrl } = require('../middleware/upload.middleware');
+const { isUserBlocked, validateFullName, validatePhone } = require('../validators/auth.validator');
 
 // Khóa tuần tự theo userId trong process để chống race condition (TOCTOU) khi dùng mã 1 lần / rotate refresh token
 const userLocks = new Map();
@@ -319,7 +320,7 @@ async function login(req, res, next) {
       });
     }
 
-    if (user.status === 'BANNED' || user.status === 'INACTIVE') {
+    if (isUserBlocked(user)) {
       return next(ApiError.unauthorized('Tài khoản đã bị khóa hoặc chưa kích hoạt'));
     }
 
@@ -357,7 +358,7 @@ async function refreshToken(req, res, next) {
         include: { role: true },
       });
 
-      if (!user || user.status === 'BANNED' || user.status === 'INACTIVE') {
+      if (!user || isUserBlocked(user)) {
         throw ApiError.unauthorized('Tài khoản không tồn tại hoặc đã bị khóa');
       }
 
@@ -431,17 +432,11 @@ async function updateProfile(req, res, next) {
     const updateData = {};
 
     if (fullName) {
-      if (fullName.trim().length < 2) {
-        return next(ApiError.badRequest('Họ và tên phải có tối thiểu 2 ký tự'));
-      }
-      updateData.fullName = fullName.trim();
+      updateData.fullName = validateFullName(fullName);
     }
 
     if (phone) {
-      const phoneRegex = /^[0-9]{10,11}$/;
-      if (!phoneRegex.test(phone)) {
-        return next(ApiError.badRequest('Số điện thoại phải từ 10 - 11 chữ số'));
-      }
+      validatePhone(phone);
       const existingPhone = await prisma.user.findFirst({
         where: { phone, id: { not: req.user.id } },
       });
@@ -456,7 +451,7 @@ async function updateProfile(req, res, next) {
     }
 
     if (req.file) {
-      updateData.avatar = `${BASE_URL}/uploads/${req.file.filename}`;
+      updateData.avatar = buildUploadUrl(req.file.filename);
     }
 
     const updatedUser = await prisma.user.update({
@@ -616,7 +611,7 @@ async function googleLogin(req, res, next) {
         include: { role: true },
       });
     } else {
-      if (user.status === 'BANNED' || user.status === 'INACTIVE') {
+      if (isUserBlocked(user)) {
         return next(ApiError.unauthorized('Tài khoản đã bị khóa hoặc chưa kích hoạt'));
       }
       if (avatarUrl && user.avatar !== avatarUrl) {
@@ -660,7 +655,7 @@ async function verifyTwoFactorLogin(req, res, next) {
         include: { role: true },
       });
 
-      if (!user || user.status === 'BANNED' || user.status === 'INACTIVE') {
+      if (!user || isUserBlocked(user)) {
         throw ApiError.unauthorized('Tài khoản không tồn tại hoặc đã bị khóa');
       }
 
@@ -688,7 +683,7 @@ async function resendTwoFactorLogin(req, res, next) {
       include: { role: true },
     });
 
-    if (!user || user.status === 'BANNED' || user.status === 'INACTIVE') {
+    if (!user || isUserBlocked(user)) {
       return next(ApiError.unauthorized('Tài khoản không tồn tại hoặc đã bị khóa'));
     }
 

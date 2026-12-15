@@ -25,8 +25,8 @@ function slugify(str) {
  */
 async function list(req, res, next) {
   try {
-    const { search, sport, sportId, district, city, page = 1, limit = 200 } = req.query;
-    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const { search, sport, sportId, district, city } = req.query;
+    const { page, limit, skip } = ApiResponse.parsePagination(req.query, 200);
 
     const where = {
       status: 'APPROVED',
@@ -49,7 +49,7 @@ async function list(req, res, next) {
       prisma.venue.findMany({
         where,
         skip,
-        take: parseInt(limit),
+        take: limit,
         include: {
           sport: true,
           courts: {
@@ -71,10 +71,10 @@ async function list(req, res, next) {
       {
         venues,
         pagination: {
-          page: parseInt(page),
-          limit: parseInt(limit),
+          page,
+          limit,
           total,
-          totalPages: Math.ceil(total / parseInt(limit)),
+          totalPages: Math.ceil(total / limit),
         },
       },
       'Lấy danh sách sân thành công'

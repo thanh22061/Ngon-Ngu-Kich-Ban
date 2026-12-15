@@ -1,15 +1,8 @@
 const { execFileSync } = require('child_process');
 const path = require('path');
-const fs = require('fs');
 const db = require('../config/db');
 
-const SQLCMD_PATHS = [
-  'C:\\Program Files\\Microsoft SQL Server\\Client SDK\\ODBC\\180\\Tools\\Binn\\SQLCMD.EXE',
-  'C:\\Program Files\\Microsoft SQL Server\\Client SDK\\ODBC\\170\\Tools\\Binn\\SQLCMD.EXE',
-  'sqlcmd',
-];
-const SQLCMD_BIN = SQLCMD_PATHS.find((p) => p === 'sqlcmd' || fs.existsSync(p)) || 'sqlcmd';
-const SQL_SERVER = process.env.SQL_SERVER_INSTANCE || '.\\SQLEXPRESS';
+const { SQLCMD_BIN, SQL_SERVER } = db;
 
 async function main() {
   console.log(`🌱 Đang khởi tạo bảng và dữ liệu mẫu trên SQL Server (${SQL_SERVER})...`);

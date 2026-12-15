@@ -1,5 +1,7 @@
 const prisma = require('../config/db');
 const paymentPolicy = require('../../shared/paymentPolicy');
+const pricing = require('../../shared/pricing');
+const { ROLES } = require('../config/roles');
 
 const STATIC_RULES = [
   'Bạn là trợ lý tư vấn đặt sân chính thức của SportZone.',
@@ -60,7 +62,7 @@ function createChatContext(options = {}) {
     const activeCoupons = (coupons || [])
       .filter((c) => c && c.isActive !== false && (!c.endDate || new Date(c.endDate) >= nowDate))
       .slice(0, 10)
-      .map((c) => `${c.code} (${c.discountType === 'PERCENT' ? `${c.discountValue}%` : `${c.discountValue}đ`})`);
+      .map((c) => `${c.code} (${c.discountType === pricing.COUPON_DISCOUNT_TYPES.PERCENT ? `${c.discountValue}%` : `${c.discountValue}đ`})`);
 
     const policySummary = {
       holdMinutes: paymentPolicy.HOLD_MINUTES,
@@ -95,7 +97,7 @@ function createChatContext(options = {}) {
   async function buildSystemPrompt({ isAuthenticated = false, role = null } = {}) {
     const catalogJson = await loadPublicCatalog();
     const authNote = isAuthenticated
-      ? `Người dùng hiện tại: đã đăng nhập (role: ${role || 'CUSTOMER'}).`
+      ? `Người dùng hiện tại: đã đăng nhập (role: ${role || ROLES.CUSTOMER}).`
       : 'Người dùng hiện tại: khách vãng lai (chưa đăng nhập, không có quyền xem đơn cá nhân).';
 
     return [
@@ -106,14 +108,8 @@ function createChatContext(options = {}) {
     ].join('\n\n');
   }
 
-  function invalidateCache() {
-    cachedCatalog = null;
-    cachedAt = 0;
-  }
-
   return {
     buildSystemPrompt,
-    invalidateCache,
   };
 }
 

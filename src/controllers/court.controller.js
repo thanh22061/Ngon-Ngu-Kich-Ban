@@ -1,7 +1,7 @@
 const prisma = require('../config/db');
 const ApiError = require('../utils/apiError');
 const ApiResponse = require('../utils/apiResponse');
-const { BASE_URL } = require('../config/environment');
+const { buildUploadUrl } = require('../middleware/upload.middleware');
 const policy = require('../../shared/paymentPolicy');
 
 /**
@@ -319,7 +319,7 @@ async function addCourtImage(req, res, next) {
       return next(ApiError.notFound('Không tìm thấy sân con'));
     }
 
-    const finalUrl = req.file ? `${BASE_URL}/uploads/${req.file.filename}` : imageUrl;
+    const finalUrl = req.file ? buildUploadUrl(req.file.filename) : imageUrl;
     if (!finalUrl) {
       return next(ApiError.badRequest('Vui lòng tải lên tệp ảnh hoặc cung cấp imageUrl'));
     }

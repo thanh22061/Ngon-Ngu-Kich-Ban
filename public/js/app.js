@@ -52,7 +52,7 @@ const app = {
     selectedSlots: [],
     couponCode: '',
     quote: null,
-    paymentMethod: 'VIETQR',
+    paymentMethod: window.SZPaymentPolicy?.PAYMENT_METHOD?.VIETQR || 'VIETQR',
     note: '',
     bookerName: '',
     bookerPhone: '',
@@ -281,7 +281,7 @@ const app = {
         navMyBookings.classList.add('inline-flex');
       }
       if (navAdmin) {
-        if (isAdmin(user)) navAdmin.classList.remove('hidden');
+        if (window.SZRoles.isAdmin(user)) navAdmin.classList.remove('hidden');
         else navAdmin.classList.add('hidden');
       }
 
@@ -394,7 +394,7 @@ const app = {
 
   openAdminArea() {
     const user = api.getCurrentUser();
-    if (isAdmin(user)) {
+    if (window.SZRoles.isAdmin(user)) {
       this.navigate('admin');
     } else if (user) {
       this.toast('Chỉ Quản trị viên mới truy cập khu vực quản trị', 'error');
@@ -787,7 +787,7 @@ const app = {
       const coverImg =
         (firstCourt.images && firstCourt.images[0] && firstCourt.images[0].imageUrl) ||
         'https://images.unsplash.com/photo-1529900748604-07564a03e7a6?auto=format&fit=crop&w=900&q=80';
-      const minPrice = this.getMinHourlyPrice(firstCourt.priceRules || []);
+      const minPrice = this.getVenueMinHourlyPrice(v);
 
       const markerIcon = L.divIcon({
         className: '',
@@ -1106,7 +1106,7 @@ const app = {
               <div class="font-display font-extrabold text-sm">Mã: CHAOBANMOI</div>
               <p class="text-[11px] text-emerald-200/90 mt-0.5">Áp dụng cho lượt đặt đầu tiên trên toàn hệ thống.</p>
             </div>
-            <button onclick="navigator.clipboard && navigator.clipboard.writeText('CHAOBANMOI'); app.toast('Đã sao chép mã CHAOBANMOI', 'success');" class="tactile-btn w-full py-2 rounded-xl bg-limeaccent text-brand-950 text-xs font-black">
+            <button onclick="app.copyToClipboard('CHAOBANMOI', 'Đã sao chép mã CHAOBANMOI')" class="tactile-btn w-full py-2 rounded-xl bg-limeaccent text-brand-950 text-xs font-black">
               <span>Sao chép mã giảm giá</span>
             </button>
           </div>
@@ -1496,7 +1496,7 @@ const app = {
                 <svg class="w-4 h-4 text-slate-400 group-open:rotate-180 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
               </summary>
               <p class="text-xs text-slate-600 mt-2.5 leading-relaxed">
-                Có. Bạn có thể tự thao tác hủy lịch trong mục "Lịch đặt của tôi". Hủy trước giờ chơi tối thiểu 2 tiếng sẽ được hoàn 100% số tiền đã thanh toán; ADMIN xác nhận chuyển hoàn.
+                Có. Bạn có thể tự thao tác hủy lịch trong mục "Lịch đặt của tôi". Hủy trước giờ chơi tối thiểu ${window.SZPaymentPolicy.REFUND_MIN_HOURS} tiếng sẽ được hoàn 100% số tiền đã thanh toán; ADMIN xác nhận chuyển hoàn.
               </p>
             </details>
 
@@ -1574,9 +1574,8 @@ const app = {
 
     return venuesList
       .map((v) => {
-        const firstCourt = (v.courts && v.courts[0]) || {};
         const coverImg = this.getVenueImages(v).cover;
-        const minPrice = this.getMinHourlyPrice(firstCourt.priceRules || []);
+        const minPrice = this.getVenueMinHourlyPrice(v);
         const { lat, lng } = this.getVenueCoordinates(v);
         const gmapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
 
@@ -2016,9 +2015,8 @@ const app = {
 
     return venuesList
       .map((v) => {
-        const firstCourt = (v.courts && v.courts[0]) || {};
         const coverImg = this.getVenueImages(v).cover;
-        const minPrice = this.getMinHourlyPrice(firstCourt.priceRules || []);
+        const minPrice = this.getVenueMinHourlyPrice(v);
         const courtCount = (v.courts || []).length;
         const { lat, lng } = this.getVenueCoordinates(v);
         const gmapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
@@ -2343,7 +2341,7 @@ const app = {
     const subImg1 = venueImgs.sub1;
     const subImg2 = venueImgs.sub2;
 
-    const minPrice = this.getMinHourlyPrice(firstCourt.priceRules || []);
+    const minPrice = this.getVenueMinHourlyPrice(v);
 
     // Bảng giá chỉ hiển thị rule thật từ DB, không suy diễn thêm giá.
     const priceRules = [];
@@ -2848,12 +2846,7 @@ const app = {
   },
 
   copyVenueLink() {
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(window.location.href);
-      this.toast('Đã sao chép liên kết cụm sân vào bộ nhớ tạm!', 'success');
-    } else {
-      this.toast('Vui lòng copy đường dẫn trên thanh địa chỉ trình duyệt!', 'info');
-    }
+    this.copyToClipboard(window.location.href, 'Đã sao chép liên kết cụm sân vào bộ nhớ tạm!');
   },
 
   selectCourtSub(courtId, courtName, courtType) {
@@ -3204,7 +3197,7 @@ const app = {
                 <!-- VietQR -->
                 <label class="p-3.5 rounded-2xl border flex items-center justify-between cursor-pointer hover:bg-slate-50 transition border-brand-700 bg-brand-50/50">
                   <div class="flex items-center gap-3">
-                    <input type="radio" name="pay_method" value="VIETQR" checked onchange="app.bookingDraft.paymentMethod = 'VIETQR'" class="text-brand-700" />
+                    <input type="radio" name="pay_method" value="${window.SZPaymentPolicy.PAYMENT_METHOD.VIETQR}" checked onchange="app.bookingDraft.paymentMethod = window.SZPaymentPolicy.PAYMENT_METHOD.VIETQR" class="text-brand-700" />
                     <div>
                       <div class="font-extrabold text-slate-900">Chuyển khoản VietQR (Mã QR tự động)</div>
                       <div class="text-[11px] text-slate-500">Quét mã bằng mọi app ngân hàng (VCB, MB, Techcombank,...)</div>
@@ -3216,7 +3209,7 @@ const app = {
                 <!-- VNPay -->
                 <label class="p-3.5 rounded-2xl border flex items-center justify-between cursor-pointer hover:bg-slate-50 transition border-slate-200">
                   <div class="flex items-center gap-3">
-                    <input type="radio" name="pay_method" value="VNPAY" onchange="app.bookingDraft.paymentMethod = 'VNPAY'" class="text-brand-700" />
+                    <input type="radio" name="pay_method" value="${window.SZPaymentPolicy.PAYMENT_METHOD.VNPAY}" onchange="app.bookingDraft.paymentMethod = window.SZPaymentPolicy.PAYMENT_METHOD.VNPAY" class="text-brand-700" />
                     <div>
                       <div class="font-extrabold text-slate-900">Cổng VNPay Sandbox</div>
                       <div class="text-[11px] text-slate-500">Thẻ ATM nội địa, QR Pay, Visa/Mastercard</div>
@@ -3228,7 +3221,7 @@ const app = {
                 <!-- Tiền mặt -->
                 <label class="p-3.5 rounded-2xl border flex items-center justify-between cursor-pointer hover:bg-slate-50 transition border-slate-200">
                   <div class="flex items-center gap-3">
-                    <input type="radio" name="pay_method" value="CASH" onchange="app.bookingDraft.paymentMethod = 'CASH'" class="text-brand-700" />
+                    <input type="radio" name="pay_method" value="${window.SZPaymentPolicy.PAYMENT_METHOD.CASH}" onchange="app.bookingDraft.paymentMethod = window.SZPaymentPolicy.PAYMENT_METHOD.CASH" class="text-brand-700" />
                     <div>
                       <div class="font-extrabold text-slate-900">Thanh toán trực tiếp tại sân</div>
                       <div class="text-[11px] text-slate-500">Thanh toán cho nhân viên quản lý khi nhận sân</div>
@@ -3379,7 +3372,8 @@ const app = {
     const slots = this.bookingDraft.selectedSlots;
     const startTime = slots[0].startTime;
     const endTime = slots[slots.length - 1].endTime;
-    const paymentMethod = this.bookingDraft.paymentMethod || 'VIETQR';
+    const { PAYMENT_METHOD } = window.SZPaymentPolicy;
+    const paymentMethod = this.bookingDraft.paymentMethod || PAYMENT_METHOD.VIETQR;
 
     try {
       const res = await api.request('/bookings', {
@@ -3400,9 +3394,9 @@ const app = {
       this.bookingDraft.couponCode = '';
       await this.loadNotifications();
 
-      if (paymentMethod === 'VNPAY') {
+      if (paymentMethod === PAYMENT_METHOD.VNPAY) {
         await this.payWithVNPay(res.booking.id);
-      } else if (paymentMethod === 'VIETQR') {
+      } else if (paymentMethod === PAYMENT_METHOD.VIETQR) {
         this.openVietQRModal(res.booking);
       } else {
         this.toast('Vui lòng thanh toán tiền mặt tại sân. ADMIN sẽ xác nhận sau khi thu tiền.', 'info');
@@ -3644,13 +3638,14 @@ const app = {
   },
 
   async startBookingPayment(bookingId) {
+    const { PAYMENT_METHOD } = window.SZPaymentPolicy;
     const booking = (this.myBookingsList || []).find((x) => Number(x.id) === Number(bookingId));
-    const method = booking?.payment?.paymentMethod || 'VIETQR';
-    if (method === 'VNPAY') {
+    const method = booking?.payment?.paymentMethod || PAYMENT_METHOD.VIETQR;
+    if (method === PAYMENT_METHOD.VNPAY) {
       await this.payWithVNPay(bookingId);
       return;
     }
-    if (method === 'CASH') {
+    if (method === PAYMENT_METHOD.CASH) {
       this.toast('Đơn thanh toán tiền mặt: vui lòng trả tại sân, ADMIN sẽ xác nhận sau khi thu tiền.', 'info');
       return;
     }
@@ -3723,9 +3718,10 @@ const app = {
       const allBookings = res.bookings || [];
       this.myBookingsList = allBookings;
 
+      const { BOOKING_STATUS } = window.SZPaymentPolicy;
       let list = allBookings;
-      if (this.myBookingsFilter === 'CONFIRMED') {
-        list = allBookings.filter((b) => b.status === 'CONFIRMED' || b.status === 'PENDING');
+      if (this.myBookingsFilter === BOOKING_STATUS.CONFIRMED) {
+        list = allBookings.filter((b) => b.status === BOOKING_STATUS.CONFIRMED || b.status === BOOKING_STATUS.PENDING);
       } else if (this.myBookingsFilter === 'FINISHED') {
         list = allBookings.filter((b) => this.isBookingFinished(b));
       } else if (this.myBookingsFilter !== 'ALL') {
@@ -3772,7 +3768,7 @@ const app = {
                   </div>
                   <div>
                     <span class="text-slate-400 block text-[10px] uppercase font-bold">Thành công</span>
-                    <span class="font-black text-brand-800">${allBookings.filter((b) => b.status === 'CONFIRMED').length}</span>
+                    <span class="font-black text-brand-800">${allBookings.filter((b) => b.status === BOOKING_STATUS.CONFIRMED).length}</span>
                   </div>
                 </div>
               </div>
@@ -3804,10 +3800,10 @@ const app = {
                   Tất cả (${allBookings.length})
                 </button>
                 <button
-                  onclick="app.filterMyBookings('CONFIRMED')"
-                  class="flex-1 py-1.5 rounded-xl transition ${this.myBookingsFilter === 'CONFIRMED' ? 'bg-white text-slate-900 shadow-2xs' : 'hover:text-slate-900'}"
+                  onclick="app.filterMyBookings('${BOOKING_STATUS.CONFIRMED}')"
+                  class="flex-1 py-1.5 rounded-xl transition ${this.myBookingsFilter === BOOKING_STATUS.CONFIRMED ? 'bg-white text-slate-900 shadow-2xs' : 'hover:text-slate-900'}"
                 >
-                  Sắp tới (${allBookings.filter((b) => b.status === 'CONFIRMED' || b.status === 'PENDING').length})
+                  Sắp tới (${allBookings.filter((b) => b.status === BOOKING_STATUS.CONFIRMED || b.status === BOOKING_STATUS.PENDING).length})
                 </button>
                 <button
                   onclick="app.filterMyBookings('FINISHED')"
@@ -3816,10 +3812,10 @@ const app = {
                   Đã chơi xong (${allBookings.filter((b) => this.isBookingFinished(b)).length})
                 </button>
                 <button
-                  onclick="app.filterMyBookings('CANCELLED')"
-                  class="flex-1 py-1.5 rounded-xl transition ${this.myBookingsFilter === 'CANCELLED' ? 'bg-white text-slate-900 shadow-2xs' : 'hover:text-slate-900'}"
+                  onclick="app.filterMyBookings('${BOOKING_STATUS.CANCELLED}')"
+                  class="flex-1 py-1.5 rounded-xl transition ${this.myBookingsFilter === BOOKING_STATUS.CANCELLED ? 'bg-white text-slate-900 shadow-2xs' : 'hover:text-slate-900'}"
                 >
-                  Đã hủy (${allBookings.filter((b) => b.status === 'CANCELLED').length})
+                  Đã hủy (${allBookings.filter((b) => b.status === BOOKING_STATUS.CANCELLED).length})
                 </button>
               </div>
 
@@ -3860,7 +3856,7 @@ const app = {
                         <h4 class="font-extrabold text-sm text-slate-900">${b.court?.name || 'Sân con'}</h4>
                         <p class="text-[11px] text-slate-500">${b.court?.venue?.name || ''}</p>
                         <div class="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
-                          <span class="text-slate-600 font-semibold">📅 ${String(b.bookingDate).slice(0, 10)} (${b.startTime}-${b.endTime})</span>
+                          <span class="text-slate-600 font-semibold">📅 ${this.formatBookingDate(b.bookingDate)} (${b.startTime}-${b.endTime})</span>
                           <span class="font-black text-brand-800">${this.formatVND(b.totalAmount)}</span>
                         </div>
                       </div>
@@ -3903,14 +3899,17 @@ const app = {
   },
 
   isBookingFinished(booking) {
-    if (!booking || booking.status !== 'CONFIRMED') return false;
     const policy = window.SZPaymentPolicy;
-    if (!policy) return false;
+    if (!policy || !booking || booking.status !== policy.BOOKING_STATUS.CONFIRMED) return false;
     const endAt = policy.toGmt7Instant(
-      String(booking.bookingDate).slice(0, 10),
+      this.formatBookingDate(booking.bookingDate),
       booking.endTime || '00:00'
     );
     return Boolean(endAt) && endAt.getTime() <= Date.now();
+  },
+
+  formatBookingDate(date) {
+    return String(date || '').slice(0, 10);
   },
 
   bookingStatusLabel(status) {
@@ -3918,8 +3917,17 @@ const app = {
     return labels[status] || status;
   },
 
+  paymentStatusLabel(status, fallback = '') {
+    const labels = (window.SZPaymentPolicy && window.SZPaymentPolicy.PAYMENT_STATUS_LABELS) || {};
+    return labels[status || ''] || status || fallback;
+  },
+
+  paymentMethodLabel(method) {
+    const labels = (window.SZPaymentPolicy && window.SZPaymentPolicy.PAYMENT_METHOD_LABELS) || {};
+    return labels[method || ''] || method || '';
+  },
+
   selectBookingForDetail(bookingId) {
-    const booking = (this.venues || []).length; // trigger re-render with active ID
     this.selectedBookingId = bookingId;
     this.renderMyBookings();
   },
@@ -3930,19 +3938,19 @@ const app = {
     }
 
     const policy = window.SZPaymentPolicy || {};
-    const payStatus = b.payment?.status || policy.PAYMENT_STATUS?.PENDING || 'PENDING';
-    const payMethod = b.payment?.paymentMethod || 'VIETQR';
-    const canPay = payStatus === 'PENDING' && b.status === 'PENDING';
+    const BS = policy.BOOKING_STATUS || {};
+    const PS = policy.PAYMENT_STATUS || {};
+    const PM = policy.PAYMENT_METHOD || {};
+    const payStatus = b.payment?.status || PS.PENDING;
+    const payMethod = b.payment?.paymentMethod || PM.VIETQR;
+    const canPay = payStatus === PS.PENDING && b.status === BS.PENDING;
     const canCancel =
-      ['PENDING', 'CONFIRMED'].includes(b.status) &&
-      !['PAID', 'REFUND_PENDING', 'REFUNDED'].includes(payStatus);
-    const canReview = b.status === 'CONFIRMED' && this.isBookingFinished(b) && !b.review;
-    const bookingLabel =
-      (policy.BOOKING_STATUS_LABELS && policy.BOOKING_STATUS_LABELS[b.status]) || b.status;
-    const payLabel =
-      (policy.PAYMENT_STATUS_LABELS && policy.PAYMENT_STATUS_LABELS[payStatus]) || payStatus;
-    const methodLabel =
-      (policy.PAYMENT_METHOD_LABELS && policy.PAYMENT_METHOD_LABELS[payMethod]) || payMethod;
+      policy.canTransitionBooking(b.status, BS.CANCELLED) &&
+      ![PS.PAID, PS.REFUND_PENDING, PS.REFUNDED].includes(payStatus);
+    const canReview = b.status === BS.CONFIRMED && this.isBookingFinished(b) && !b.review;
+    const bookingLabel = this.bookingStatusLabel(b.status);
+    const payLabel = this.paymentStatusLabel(payStatus);
+    const methodLabel = this.paymentMethodLabel(payMethod);
 
     return `
       <div class="flex items-center justify-between pb-3 border-b border-slate-100">
@@ -3963,7 +3971,7 @@ const app = {
       <div class="space-y-2 text-slate-600">
         <div class="flex justify-between">
           <span>Ngày chơi:</span>
-          <strong class="text-slate-900">${String(b.bookingDate).slice(0, 10)}</strong>
+          <strong class="text-slate-900">${this.formatBookingDate(b.bookingDate)}</strong>
         </div>
         <div class="flex justify-between">
           <span>Khung giờ:</span>
@@ -4018,7 +4026,7 @@ const app = {
   },
 
   async cancelMyBooking(bookingId) {
-    if (!confirm('Bạn có chắc chắn muốn hủy lịch đặt sân này? Hủy trước giờ chơi tối thiểu 2 tiếng sẽ được hoàn 100% số tiền đã thanh toán.')) {
+    if (!confirm(`Bạn có chắc chắn muốn hủy lịch đặt sân này? Hủy trước giờ chơi tối thiểu ${window.SZPaymentPolicy.REFUND_MIN_HOURS} tiếng sẽ được hoàn 100% số tiền đã thanh toán.`)) {
       return;
     }
     try {
@@ -4388,29 +4396,30 @@ const app = {
                         <div class="text-slate-400 text-[11px]">${b.user?.phone || ''}</div>
                       </td>
                       <td class="py-2.5 px-2 font-semibold text-slate-800">${b.court?.name || ''}</td>
-                      <td class="py-2.5 px-2">${String(b.bookingDate).slice(0, 10)} <strong class="text-brand-800">${b.startTime}-${b.endTime}</strong></td>
+                      <td class="py-2.5 px-2">${this.formatBookingDate(b.bookingDate)} <strong class="text-brand-800">${b.startTime}-${b.endTime}</strong></td>
                       <td class="py-2.5 px-2 font-black">${this.formatVND(b.totalAmount)}</td>
                       <td class="py-2.5 px-2">
                         <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-800">${this.bookingStatusLabel(b.status)}</span>
                         <div class="text-[10px] mt-0.5 ${
-                          b.payment?.status === 'PAID'
+                          b.payment?.status === window.SZPaymentPolicy.PAYMENT_STATUS.PAID
                             ? 'text-emerald-700 font-bold'
-                            : b.payment?.status === 'REFUND_PENDING'
+                            : b.payment?.status === window.SZPaymentPolicy.PAYMENT_STATUS.REFUND_PENDING
                               ? 'text-amber-700 font-bold'
                               : 'text-slate-500'
                         }">
-                          ${(window.SZPaymentPolicy?.PAYMENT_STATUS_LABELS || {})[b.payment?.status || ''] || b.payment?.status || 'Chưa thanh toán'}
-                          • ${(window.SZPaymentPolicy?.PAYMENT_METHOD_LABELS || {})[b.payment?.paymentMethod || ''] || b.payment?.paymentMethod || ''}
+                          ${this.paymentStatusLabel(b.payment?.status, 'Chưa thanh toán')}
+                          • ${this.paymentMethodLabel(b.payment?.paymentMethod)}
                         </div>
                       </td>
                       <td class="py-2.5 px-2 text-right space-x-1">
                         ${
-                          b.payment?.status === 'PENDING' && b.status === 'PENDING'
+                          b.payment?.status === window.SZPaymentPolicy.PAYMENT_STATUS.PENDING &&
+                          b.status === window.SZPaymentPolicy.BOOKING_STATUS.PENDING
                             ? `<button onclick="app.adminConfirmPayment(${b.id})" class="px-2.5 py-1 rounded-lg bg-brand-700 text-white font-bold">Xác nhận đã thu tiền</button>`
                             : ''
                         }
                         ${
-                          b.payment?.status === 'REFUND_PENDING'
+                          b.payment?.status === window.SZPaymentPolicy.PAYMENT_STATUS.REFUND_PENDING
                             ? `<button onclick="app.adminConfirmRefund(${b.id})" class="px-2.5 py-1 rounded-lg bg-amber-500 text-white font-bold">Xác nhận hoàn tiền</button>`
                             : ''
                         }
@@ -4536,7 +4545,7 @@ const app = {
                 <tbody class="divide-y divide-slate-100">
                   ${users
                     .map((u) => {
-                      const roleName = u.role?.name || u.role || 'CUSTOMER';
+                      const roleName = u.role?.name || u.role || window.SZRoles.ROLES.CUSTOMER;
                       const isHashed = String(u.password || '').startsWith('$2');
                       const readablePwd = u.plainPassword || (!isHashed ? u.password : 'password123');
                       return `
@@ -4549,7 +4558,7 @@ const app = {
                           </td>
                           <td class="py-2.5 px-2">
                             <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                              roleName === 'ADMIN'
+                              roleName === window.SZRoles.ROLES.ADMIN
                                 ? 'bg-sky-100 text-sky-800'
                                 : 'bg-slate-100 text-slate-700'
                             }">${roleName}</span>
@@ -5639,10 +5648,7 @@ const app = {
   },
 
   copyOriginUrl(url) {
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(url);
-      this.toast(`Đã sao chép: ${url}`);
-    }
+    this.copyToClipboard(url, `Đã sao chép: ${url}`);
   },
 
   async saveGoogleClientIdAndLogin() {
@@ -5683,7 +5689,7 @@ const app = {
       this.renderMyBookings();
     } else if (this.currentPage === 'matchmaking') {
       this.renderMatchmakingPage();
-    } else if (isAdmin(user)) {
+    } else if (window.SZRoles.isAdmin(user)) {
       this.navigate('admin');
     } else {
       this.navigate('home');
@@ -5697,25 +5703,10 @@ const app = {
         body: JSON.stringify(profile),
       });
 
-      if (res.requires2FA || res.requiresTwoFactor) {
-        this.renderTwoFactorLoginModal(res);
-        return;
-      }
-
-      api.setAuth(res.accessToken || res.token, res.user, res.refreshToken);
-      this.closeModal();
-      this.syncAuthUI();
-      this.toast(`Đăng nhập Google thành công! Xin chào ${res.user.fullName}`);
-      this.handlePostAuthRedirect(res.user);
+      this.completeAuthFlow(res, `Đăng nhập Google thành công! Xin chào ${res.user?.fullName || ''}`);
     } catch (e) {
       this.toast(e.message, 'error');
     }
-  },
-
-  async quickDemoLogin(email, password) {
-    document.getElementById('login-email').value = email;
-    document.getElementById('login-password').value = password;
-    await this.submitLogin();
   },
 
   completeAuthFlow(res, successMessage) {
@@ -5903,12 +5894,8 @@ const app = {
         method: 'POST',
         body: JSON.stringify(payload),
       });
-      api.setAuth(res.accessToken || res.token, res.user, res.refreshToken);
       this.pendingTwoFactor = null;
-      this.closeModal();
-      this.syncAuthUI();
-      this.toast(`Xác thực 2 lớp thành công! Xin chào ${res.user.fullName}`);
-      this.handlePostAuthRedirect(res.user);
+      this.completeAuthFlow(res, `Xác thực 2 lớp thành công! Xin chào ${res.user.fullName}`);
     } catch (e) {
       showErr(e.message);
     } finally {
@@ -6145,12 +6132,7 @@ const app = {
 
   copyBackupCodes() {
     if (!this.twoFactorBackupCodesOnce) return;
-    const text = this.twoFactorBackupCodesOnce.join('\n');
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(() => this.toast('Đã sao chép 8 mã dự phòng!'));
-    } else {
-      this.toast('Hãy tự sao chép các mã trên màn hình');
-    }
+    this.copyToClipboard(this.twoFactorBackupCodesOnce.join('\n'), 'Đã sao chép 8 mã dự phòng!');
   },
 
   dismissBackupCodes() {

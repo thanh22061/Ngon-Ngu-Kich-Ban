@@ -2,11 +2,34 @@ const ApiError = require('../utils/apiError');
 const { ROLES } = require('../config/roles');
 const twoFactor = require('../utils/twoFactor');
 
+const PHONE_REGEX = /^[0-9]{10,11}$/;
+const BLOCKED_USER_STATUSES = new Set(['BANNED', 'INACTIVE']);
+
+function isUserBlocked(user) {
+  return Boolean(user && BLOCKED_USER_STATUSES.has(user.status));
+}
+
+function validateFullName(fullName) {
+  if (!fullName || String(fullName).trim().length < 2) {
+    throw ApiError.badRequest('Họ và tên phải có tối thiểu 2 ký tự');
+  }
+  return String(fullName).trim();
+}
+
+function validatePhone(phone) {
+  if (!phone || !PHONE_REGEX.test(phone)) {
+    throw ApiError.badRequest('Số điện thoại phải từ 10 - 11 chữ số');
+  }
+  return phone;
+}
+
 function validateRegister(req, res, next) {
   const { fullName, email, phone, password, role } = req.body;
 
-  if (!fullName || fullName.trim().length < 2) {
-    return next(ApiError.badRequest('Họ và tên phải có tối thiểu 2 ký tự'));
+  try {
+    validateFullName(fullName);
+  } catch (error) {
+    return next(error);
   }
 
   const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
@@ -14,9 +37,10 @@ function validateRegister(req, res, next) {
     return next(ApiError.badRequest('Định dạng email không hợp lệ'));
   }
 
-  const phoneRegex = /^[0-9]{10,11}$/;
-  if (!phone || !phoneRegex.test(phone)) {
-    return next(ApiError.badRequest('Số điện thoại phải từ 10 - 11 chữ số'));
+  try {
+    validatePhone(phone);
+  } catch (error) {
+    return next(error);
   }
 
   if (!password || password.length < 6) {
@@ -93,6 +117,9 @@ function validateRefreshToken(req, res, next) {
 }
 
 module.exports = {
+  isUserBlocked,
+  validateFullName,
+  validatePhone,
   validateRegister,
   validateLogin,
   validateVerifyTwoFactor,

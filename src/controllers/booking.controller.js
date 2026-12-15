@@ -45,8 +45,8 @@ async function create(req, res, next) {
  */
 async function mine(req, res, next) {
   try {
-    const { status, page = 1, limit = 10 } = req.query;
-    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const { status } = req.query;
+    const { page, limit, skip } = ApiResponse.parsePagination(req.query, 10);
 
     const where = {
       userId: req.user.id,
@@ -57,7 +57,7 @@ async function mine(req, res, next) {
       prisma.booking.findMany({
         where,
         skip,
-        take: parseInt(limit),
+        take: limit,
         include: {
           court: { include: { venue: true } },
           payment: true,
@@ -72,7 +72,7 @@ async function mine(req, res, next) {
       res,
       {
         bookings,
-        pagination: { page: parseInt(page), limit: parseInt(limit), total },
+        pagination: { page, limit, total },
       },
       'Lấy danh sách đơn đặt sân thành công'
     );
@@ -86,8 +86,8 @@ async function mine(req, res, next) {
  */
 async function listVenueBookings(req, res, next) {
   try {
-    const { venueId, status, date, page = 1, limit = 20 } = req.query;
-    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const { venueId, status, date } = req.query;
+    const { page, limit, skip } = ApiResponse.parsePagination(req.query, 20);
 
     const where = {
       court: {
@@ -103,7 +103,7 @@ async function listVenueBookings(req, res, next) {
       prisma.booking.findMany({
         where,
         skip,
-        take: parseInt(limit),
+        take: limit,
         include: {
           user: { select: { id: true, fullName: true, phone: true, email: true } },
           court: { include: { venue: { select: { id: true, name: true, slug: true } } } },
@@ -119,7 +119,7 @@ async function listVenueBookings(req, res, next) {
       res,
       {
         bookings,
-        pagination: { page: parseInt(page), limit: parseInt(limit), total },
+        pagination: { page, limit, total },
       },
       'Lấy danh sách lịch đặt của cơ sở thành công'
     );

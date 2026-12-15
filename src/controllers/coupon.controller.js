@@ -86,7 +86,7 @@ async function create(req, res, next) {
     }
 
     const type =
-      String(discountType || '').trim().toUpperCase() === 'FIXED'
+      String(discountType || '').trim().toUpperCase() === pricing.COUPON_DISCOUNT_TYPES.FIXED
         ? pricing.COUPON_DISCOUNT_TYPES.FIXED
         : pricing.COUPON_DISCOUNT_TYPES.PERCENT;
     const percent = Number(discountPercent);

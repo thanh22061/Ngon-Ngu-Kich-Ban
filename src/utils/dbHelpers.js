@@ -115,7 +115,6 @@ function insertRows(table, rows, deps) {
 }
 
 function insertOrConflict(table, row, deps) {
-  const helpers = resolveDeps(deps);
   const result = insertRows(table, [row], deps);
   if (result.conflict) return { conflict: true, inserted: 0 };
   return { conflict: false, inserted: result.inserted };

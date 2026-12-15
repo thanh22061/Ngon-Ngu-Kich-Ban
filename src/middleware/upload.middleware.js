@@ -1,7 +1,7 @@
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
-const { UPLOAD_DIR } = require('../config/environment');
+const { UPLOAD_DIR, BASE_URL } = require('../config/environment');
 const ApiError = require('../utils/apiError');
 
 // Ensure upload directory exists
@@ -36,5 +36,7 @@ const upload = multer({
   limits: { fileSize: 5 * 1024 * 1024 }, // 5MB limit
   fileFilter: fileFilter,
 });
+
+upload.buildUploadUrl = (filename) => `${BASE_URL}/uploads/${filename}`;
 
 module.exports = upload;

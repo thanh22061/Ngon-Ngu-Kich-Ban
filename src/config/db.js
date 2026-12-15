@@ -833,7 +833,8 @@ const sqlServerDb = new SqlServerBridge();
 sqlServerDb.executeRaw = runTSQL;
 sqlServerDb.sqlLiteral = sqlLiteral;
 sqlServerDb.COLUMN_MAPS = COLUMN_MAPS;
-sqlServerDb.runTSQL = runTSQL;
 sqlServerDb.rowToCamel = rowToCamel;
+sqlServerDb.SQLCMD_BIN = SQLCMD_BIN;
+sqlServerDb.SQL_SERVER = SQL_SERVER;
 
 module.exports = sqlServerDb;

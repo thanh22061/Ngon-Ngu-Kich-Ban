@@ -1,5 +1,6 @@
 const { ROLES } = require('../config/roles');
 const defaultDb = require('../config/db');
+const policy = require('../../shared/paymentPolicy');
 
 /**
  * Notification là best-effort: lỗi gửi thông báo không được làm hỏng giao dịch chính.
@@ -35,7 +36,7 @@ const TEMPLATES = {
     title: 'Hủy đơn đặt sân',
     message: refundable
       ? `Đơn ${booking.bookingCode} đã hủy. Số tiền ${refundAmount.toLocaleString('vi-VN')}đ sẽ được hoàn trong thời gian sớm nhất.`
-      : `Đơn ${booking.bookingCode} đã hủy và không đủ điều kiện hoàn tiền (hủy trong vòng 2 giờ trước giờ chơi).`,
+      : `Đơn ${booking.bookingCode} đã hủy và không đủ điều kiện hoàn tiền (hủy trong vòng ${policy.REFUND_MIN_HOURS} giờ trước giờ chơi).`,
     type: 'BOOKING',
   }),
   BOOKING_CANCELLED_ADMIN: ({ booking }) => ({

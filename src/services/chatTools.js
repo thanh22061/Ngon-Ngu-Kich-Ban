@@ -195,7 +195,7 @@ function createChatTools(deps = {}) {
         },
       });
       const active = (bookings || []).filter((b) =>
-        ['PENDING', 'CONFIRMED', 'COMPLETED'].includes(b.status)
+        [paymentPolicy.BOOKING_STATUS.PENDING, paymentPolicy.BOOKING_STATUS.CONFIRMED].includes(b.status)
       );
       return {
         date: args.date,

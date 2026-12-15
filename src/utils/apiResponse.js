@@ -14,6 +14,16 @@ class ApiResponse {
       data,
     });
   }
+
+  static parsePagination(query = {}, defaultLimit = 20) {
+    const page = parseInt(query.page || 1);
+    const limit = parseInt(query.limit || defaultLimit);
+    return {
+      page,
+      limit,
+      skip: (page - 1) * limit,
+    };
+  }
 }
 
 module.exports = ApiResponse;

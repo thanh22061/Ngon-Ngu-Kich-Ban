@@ -10313,25 +10313,12 @@ const api = {
     return raw ? JSON.parse(raw) : null;
   },
 
-  updateStatusBadge(mode) {
-    const badge = document.getElementById('api-status-badge');
-    if (!badge) return;
-    if (mode === 'live') {
-      badge.className = 'hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200';
-      badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span><span>SQL Server Connected</span>';
-    } else {
-      badge.className = 'hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200';
-      badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-500"></span><span>Offline Demo Mode</span>';
-    }
-  },
-
   async request(path, options = {}) {
     const token = this.getToken();
 
     // Nếu đang ở chế độ Fallback (ví dụ trên VPS chưa bật SQL Server) hoặc dùng demo token -> xử lý trực tiếp qua Fallback DB
     if (this.isFallbackMode || (token && token.startsWith('demo-jwt-token-'))) {
       this.isFallbackMode = true;
-      this.updateStatusBadge('demo');
       return this.handleFallback(path, options);
     }
 
@@ -10354,7 +10341,6 @@ const api = {
       // Nếu lỗi 500 do DB hoặc môi trường chưa có SQL Server, chuyển sang Fallback Handler
       if (response.status >= 500) {
         this.isFallbackMode = true;
-        this.updateStatusBadge('demo');
         return this.handleFallback(path, options);
       }
 
@@ -10382,13 +10368,11 @@ const api = {
       }
 
       this.isFallbackMode = false;
-      this.updateStatusBadge('live');
       return json.data;
     } catch (err) {
       // Nếu lỗi mạng hoặc lỗi kết nối DB
       if (err.message.includes('Failed to fetch') || this.isFallbackMode) {
         this.isFallbackMode = true;
-        this.updateStatusBadge('demo');
         return this.handleFallback(path, options);
       }
       throw err;
@@ -10754,7 +10738,7 @@ const api = {
           (b) =>
             b.courtId === court.id &&
             [dateStr, previousDateStr].includes(String(b.bookingDate).slice(0, 10)) &&
-            ['PENDING', 'CONFIRMED'].includes(b.status)
+            [window.SZPaymentPolicy.BOOKING_STATUS.PENDING, window.SZPaymentPolicy.BOOKING_STATUS.CONFIRMED].includes(b.status)
         );
         const slots = pricing.buildSlots(openTime, closeTime, pricing.SLOT_MINUTES).map((slot) => {
           const bookedItem = courtBookings.find((b) =>
@@ -10858,7 +10842,7 @@ const api = {
     if (cleanPath.startsWith('/courts/') && method === 'DELETE') {
       const courtId = parseInt(cleanPath.split('/')[2]);
       const activeCount = db.bookings.filter(
-        (b) => b.courtId === courtId && ['PENDING', 'CONFIRMED'].includes(b.status)
+        (b) => b.courtId === courtId && [window.SZPaymentPolicy.BOOKING_STATUS.PENDING, window.SZPaymentPolicy.BOOKING_STATUS.CONFIRMED].includes(b.status)
       ).length;
       if (activeCount > 0) {
         throw new Error(`Không thể xóa sân con vì đang có ${activeCount} lịch đặt đang hoạt động`);
@@ -10913,7 +10897,7 @@ const api = {
       );
       const conflict = db.bookings.find((b) => {
         if (Number(b.courtId) !== Number(quote.courtId)) return false;
-        if (!['PENDING', 'CONFIRMED'].includes(b.status)) return false;
+        if (![window.SZPaymentPolicy.BOOKING_STATUS.PENDING, window.SZPaymentPolicy.BOOKING_STATUS.CONFIRMED].includes(b.status)) return false;
         return conflictDates.some((dateStr) => {
           const candidateRanges = pricingForConflict.getOccupiedRangesOnDate(
             quote.bookingDate,
@@ -11021,7 +11005,7 @@ const api = {
       if (!isAdmin(currentUser) && Number(booking.userId) !== Number(currentUser?.id)) {
         throw new Error('Bạn chỉ có thể hủy đơn của chính mình');
       }
-      if (!['PENDING', 'CONFIRMED'].includes(booking.status)) {
+      if (!policy.canTransitionBooking(booking.status, policy.BOOKING_STATUS.CANCELLED)) {
         throw new Error('Đơn đặt sân không ở trạng thái có thể hủy');
       }
       const payment = booking.payment || {};
@@ -11217,8 +11201,8 @@ const api = {
           totalVenues: myVenues.length,
           totalCourts: myCourts.length,
           totalBookings: myBookings.length,
-          completedBookings: myBookings.filter((b) => b.status === 'CONFIRMED').length,
-          cancelledBookings: myBookings.filter((b) => b.status === 'CANCELLED').length,
+          completedBookings: myBookings.filter((b) => b.status === window.SZPaymentPolicy.BOOKING_STATUS.CONFIRMED).length,
+          cancelledBookings: myBookings.filter((b) => b.status === window.SZPaymentPolicy.BOOKING_STATUS.CANCELLED).length,
           totalRevenue,
         },
         recentBookings: myBookings,
@@ -11250,7 +11234,7 @@ const api = {
         users: db.users.map((u) => ({
           ...u,
           plainPassword: u.plainPassword || (!String(u.password || '').startsWith('$2') ? u.password : 'password123'),
-          role: { name: u.role?.name || u.role || 'CUSTOMER' },
+          role: { name: u.role?.name || u.role || ROLES.CUSTOMER },
         })),
       };
     }

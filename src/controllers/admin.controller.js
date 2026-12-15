@@ -86,8 +86,8 @@ async function getDashboardStats(req, res, next) {
  */
 async function listUsers(req, res, next) {
   try {
-    const { role, status, search, page = 1, limit = 20 } = req.query;
-    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const { role, status, search } = req.query;
+    const { page, limit, skip } = ApiResponse.parsePagination(req.query, 20);
 
     const where = {
       ...(role ? { role: { name: role } } : {}),
@@ -107,7 +107,7 @@ async function listUsers(req, res, next) {
       prisma.user.findMany({
         where,
         skip,
-        take: parseInt(limit),
+        take: limit,
         select: {
           id: true,
           fullName: true,
@@ -134,7 +134,7 @@ async function listUsers(req, res, next) {
       {
         users: enrichedUsers,
         passwordMode: passwordVault.getMode(),
-        pagination: { page: parseInt(page), limit: parseInt(limit), total },
+        pagination: { page, limit, total },
       },
       'Lấy danh sách tài khoản thành công'
     );
@@ -192,8 +192,8 @@ async function updateUserStatus(req, res, next) {
  */
 async function listAllVenues(req, res, next) {
   try {
-    const { status, page = 1, limit = 20 } = req.query;
-    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const { status } = req.query;
+    const { page, limit, skip } = ApiResponse.parsePagination(req.query, 20);
 
     const where = status ? { status } : {};
 
@@ -201,7 +201,7 @@ async function listAllVenues(req, res, next) {
       prisma.venue.findMany({
         where,
         skip,
-        take: parseInt(limit),
+        take: limit,
         include: {
           sport: true,
           owner: { select: { id: true, fullName: true, email: true, phone: true } },
@@ -216,7 +216,7 @@ async function listAllVenues(req, res, next) {
       res,
       {
         venues,
-        pagination: { page: parseInt(page), limit: parseInt(limit), total },
+        pagination: { page, limit, total },
       },
       'Lấy danh sách cụm sân thành công'
     );
@@ -275,8 +275,8 @@ async function updateVenueStatus(req, res, next) {
  */
 async function listAllBookings(req, res, next) {
   try {
-    const { status, page = 1, limit = 20 } = req.query;
-    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const { status } = req.query;
+    const { page, limit, skip } = ApiResponse.parsePagination(req.query, 20);
 
     const where = status ? { status } : {};
 
@@ -284,7 +284,7 @@ async function listAllBookings(req, res, next) {
       prisma.booking.findMany({
         where,
         skip,
-        take: parseInt(limit),
+        take: limit,
         include: {
           user: { select: { id: true, fullName: true, phone: true, email: true } },
           court: { include: { venue: { select: { id: true, name: true } } } },
@@ -299,7 +299,7 @@ async function listAllBookings(req, res, next) {
       res,
       {
         bookings,
-        pagination: { page: parseInt(page), limit: parseInt(limit), total },
+        pagination: { page, limit, total },
       },
       'Lấy toàn bộ lịch đặt sân thành công'
     );

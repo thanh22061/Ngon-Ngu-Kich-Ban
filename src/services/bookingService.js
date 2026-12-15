@@ -3,7 +3,6 @@ const defaultHelpers = require('../utils/dbHelpers');
 const policy = require('../../shared/paymentPolicy');
 const pricing = require('../../shared/pricing');
 const ApiError = require('../utils/apiError');
-const { isAdmin } = require('../config/roles');
 const { assertBookingAccess } = require('../utils/bookingAccess');
 const { generateBookingCode } = require('../utils/dateTime');
 const couponService = require('./couponService');
@@ -379,5 +378,4 @@ module.exports = {
   createBooking,
   cancelBooking,
   expireStaleBookings,
-  assertAccess,
 };
