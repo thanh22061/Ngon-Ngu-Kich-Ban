@@ -1,6 +1,6 @@
 const prisma = require('../config/db');
 const ApiError = require('../utils/apiError');
-const { ROLES } = require('../config/roles');
+const { assertBookingAccess } = require('../utils/bookingAccess');
 
 /**
  * Chủ đơn hoặc ADMIN. Dùng chung cho mọi endpoint đọc/ghi theo bookingId.
@@ -21,14 +21,7 @@ async function ensureBookingAccess(req, res, next) {
         include: { payment: true },
       }));
 
-    if (!booking) {
-      return next(ApiError.notFound('Không tìm thấy đơn đặt sân'));
-    }
-
-    const isAdmin = req.user && req.user.role === ROLES.ADMIN;
-    if (!isAdmin && booking.userId !== (req.user && req.user.id)) {
-      return next(ApiError.forbidden('Bạn không có quyền truy cập đơn đặt sân này'));
-    }
+    assertBookingAccess(booking, req.user);
 
     req.booking = booking;
     return next();

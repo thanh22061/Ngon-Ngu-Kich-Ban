@@ -54,3 +54,40 @@ test('sendOtpEmail omits devOtp in production when SMTP is missing', async () =>
     /SMTP/i
   );
 });
+
+test('sendOtpEmail reuses pooled SMTP transporter for identical config', async () => {
+  let transportCreated = 0;
+  let capturedConfig = null;
+  let mailSent = 0;
+  const fakeCreateTransport = (config) => {
+    transportCreated += 1;
+    capturedConfig = config;
+    return {
+      sendMail: async () => {
+        mailSent += 1;
+      },
+    };
+  };
+
+  const smtpConfig = {
+    host: 'smtp.example.com',
+    port: 587,
+    secure: false,
+    user: 'bot@example.com',
+    pass: 'secret',
+    from: 'SportZone <bot@example.com>',
+  };
+
+  await mailer.sendOtpEmail(
+    { to: 'a@example.com', fullName: 'A', otp: '111111', purpose: 'LOGIN' },
+    { smtpConfig, createTransport: fakeCreateTransport }
+  );
+  await mailer.sendOtpEmail(
+    { to: 'b@example.com', fullName: 'B', otp: '222222', purpose: 'LOGIN' },
+    { smtpConfig, createTransport: fakeCreateTransport }
+  );
+
+  assert.equal(transportCreated, 1);
+  assert.equal(mailSent, 2);
+  assert.equal(capturedConfig.pool, true);
+});

@@ -1,7 +1,7 @@
 const prisma = require('../config/db');
 const ApiError = require('../utils/apiError');
 const ApiResponse = require('../utils/apiResponse');
-const { ROLES } = require('../config/roles');
+const { isAdmin } = require('../config/roles');
 const policy = require('../../shared/paymentPolicy');
 
 /**
@@ -213,7 +213,7 @@ async function remove(req, res, next) {
       return next(ApiError.notFound('Không tìm thấy đánh giá'));
     }
 
-    if (req.user.role !== ROLES.ADMIN && review.userId !== req.user.id) {
+    if (!isAdmin(req.user) && review.userId !== req.user.id) {
       return next(ApiError.forbidden('Bạn không có quyền xóa đánh giá này'));
     }
 

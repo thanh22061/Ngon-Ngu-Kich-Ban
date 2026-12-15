@@ -3,7 +3,8 @@ const defaultHelpers = require('../utils/dbHelpers');
 const vnpay = require('../utils/vnpay');
 const policy = require('../../shared/paymentPolicy');
 const ApiError = require('../utils/apiError');
-const { ROLES } = require('../config/roles');
+const { isAdmin } = require('../config/roles');
+const { assertBookingAccess } = require('../utils/bookingAccess');
 const notificationService = require('./notificationService');
 const couponService = require('./couponService');
 
@@ -32,15 +33,8 @@ function resolve(deps) {
   };
 }
 
-function isAdmin(actor) {
-  return Boolean(actor && actor.role === ROLES.ADMIN);
-}
-
 function assertOwnerOrAdmin(booking, actor) {
-  if (!booking) throw ApiError.notFound('Không tìm thấy đơn đặt sân');
-  if (!isAdmin(actor) && booking.userId !== (actor && actor.id)) {
-    throw ApiError.forbidden('Bạn không có quyền thanh toán đơn này');
-  }
+  return assertBookingAccess(booking, actor, 'Bạn không có quyền thanh toán đơn này');
 }
 
 function paymentPage(bookingId, deps) {

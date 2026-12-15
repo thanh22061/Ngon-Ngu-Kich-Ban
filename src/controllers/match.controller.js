@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const ApiError = require('../utils/apiError');
 const ApiResponse = require('../utils/apiResponse');
-const { ROLES } = require('../config/roles');
+const { isAdmin } = require('../config/roles');
 
 const MATCHES_FILE = path.join(__dirname, '../data/matches.json');
 
@@ -271,7 +271,7 @@ async function cancelMatch(req, res, next) {
     }
 
     const match = matches[index];
-    const isAdmin = req.user && req.user.role === ROLES.ADMIN;
+    const actorIsAdmin = isAdmin(req.user);
     const isCreatorById = match.creatorId != null && req.user && Number(match.creatorId) === Number(req.user.id);
     const isCreatorByPhone =
       match.creatorId == null &&
@@ -279,7 +279,7 @@ async function cancelMatch(req, res, next) {
       match.creatorPhone &&
       match.creatorPhone === String(phone).trim();
 
-    if (!isAdmin && !isCreatorById && !isCreatorByPhone) {
+    if (!actorIsAdmin && !isCreatorById && !isCreatorByPhone) {
       return next(ApiError.forbidden('Chỉ người tạo kèo mới có quyền hủy kèo này'));
     }
 

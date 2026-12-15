@@ -10357,7 +10357,7 @@ const api = {
       };
       db.users.push(newUser);
       saveFallbackDB(db);
-      return { user: newUser, token: `demo-jwt-token-${newUser.id}` };
+      return buildFallbackTwoFactorResponse(newUser);
     }
 
     if (cleanPath === '/auth/google-config' && method === 'GET') {

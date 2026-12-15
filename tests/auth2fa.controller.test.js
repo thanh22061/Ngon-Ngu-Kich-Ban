@@ -303,3 +303,38 @@ test('enable/request + enable/confirm enables 2FA and disable requires valid pas
   assert.equal(goodDisable.res.body.data.user.twoFactorEnabled, false);
   assert.equal(mockDb.users[0].twoFactorEnabled, false);
 });
+
+test('register requires Email OTP before issuing session token', async () => {
+  const mockDb = createMockDb([]);
+  mockDb.user.create = async ({ data, include }) => {
+    const created = { id: 99, ...data };
+    mockDb.users.push(created);
+    return include?.role ? { ...created, role: { id: 1, name: 'CUSTOMER' } } : created;
+  };
+  const { authController } = loadWithMockDb(mockDb);
+  const regRes = await runHandler(authController.register, {
+    body: {
+      fullName: 'New User',
+      email: 'newuser@example.com',
+      phone: '0912345678',
+      password: 'password123',
+    },
+  });
+
+  assert.equal(regRes.err, null);
+  assert.equal(regRes.res.body.data.requiresTwoFactor, true);
+  assert.equal(regRes.res.body.data.token, undefined);
+  assert.ok(regRes.res.body.data.tempToken);
+  assert.match(regRes.res.body.data.devOtp, /^\d{6}$/);
+
+  const verifyRes = await runHandler(authController.verifyTwoFactorLogin, {
+    body: {
+      tempToken: regRes.res.body.data.tempToken,
+      otp: regRes.res.body.data.devOtp,
+    },
+  });
+
+  assert.equal(verifyRes.err, null);
+  assert.ok(verifyRes.res.body.data.token);
+  assert.equal(verifyRes.res.body.data.user.email, 'newuser@example.com');
+});

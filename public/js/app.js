@@ -5423,27 +5423,15 @@ const app = {
             <button onclick="app.closeModal()" class="text-slate-400 hover:text-slate-600 font-bold text-lg">&times;</button>
           </div>
 
-          <div class="mb-4 p-3 rounded-2xl bg-brand-50/70 border border-brand-200 text-xs">
-            <div class="font-bold text-brand-900 mb-2">⚡ Đăng nhập nhanh tài khoản Demo:</div>
-            <div class="grid grid-cols-2 gap-2">
-              <button onclick="app.quickDemoLogin('son.nguyen@gmail.com', 'password123')" class="py-1.5 px-2 rounded-xl bg-white hover:bg-brand-100 text-brand-800 font-bold border border-brand-200">
-                Khách hàng
-              </button>
-              <button onclick="app.quickDemoLogin('thanh220906@gmail.com', '123456')" class="py-1.5 px-2 rounded-xl bg-white hover:bg-sky-100 text-sky-800 font-bold border border-sky-200">
-                Admin
-              </button>
-            </div>
-          </div>
-
           <div class="space-y-3 text-xs">
             ${googleBtnHtml}
             <div>
               <label class="block font-bold text-slate-700 mb-1">Email</label>
-              <input id="login-email" type="email" value="son.nguyen@gmail.com" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 font-semibold" />
+              <input id="login-email" type="email" placeholder="Nhập email của bạn" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 font-semibold" />
             </div>
             <div>
               <label class="block font-bold text-slate-700 mb-1">Mật khẩu</label>
-              <input id="login-password" type="password" value="password123" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 font-semibold" />
+              <input id="login-password" type="password" placeholder="Nhập mật khẩu" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 font-semibold" />
             </div>
             <button onclick="app.submitLogin()" class="w-full py-2.5 rounded-xl bg-brand-700 hover:bg-brand-800 text-white font-bold text-xs shadow-xs">
               Đăng nhập ngay
@@ -5702,6 +5690,19 @@ const app = {
     await this.submitLogin();
   },
 
+  completeAuthFlow(res, successMessage) {
+    if (res.requiresTwoFactor) {
+      this.renderTwoFactorLoginModal(res);
+      return;
+    }
+
+    api.setAuth(res.token, res.user);
+    this.closeModal();
+    this.syncAuthUI();
+    this.toast(successMessage || `Xin chào ${res.user.fullName}!`);
+    this.handlePostAuthRedirect(res.user);
+  },
+
   async submitLogin() {
     const email = document.getElementById('login-email')?.value;
     const password = document.getElementById('login-password')?.value;
@@ -5711,16 +5712,7 @@ const app = {
         body: JSON.stringify({ email, password }),
       });
 
-      if (res.requiresTwoFactor) {
-        this.renderTwoFactorLoginModal(res);
-        return;
-      }
-
-      api.setAuth(res.token, res.user);
-      this.closeModal();
-      this.syncAuthUI();
-      this.toast(`Xin chào ${res.user.fullName}!`);
-      this.handlePostAuthRedirect(res.user);
+      this.completeAuthFlow(res);
     } catch (e) {
       this.toast(e.message, 'error');
     }
@@ -5864,11 +5856,7 @@ const app = {
         method: 'POST',
         body: JSON.stringify({ fullName, email, phone, password }),
       });
-      api.setAuth(res.token, res.user);
-      this.closeModal();
-      this.syncAuthUI();
-      this.toast('Đăng ký tài khoản thành công!');
-      this.handlePostAuthRedirect(res.user);
+      this.completeAuthFlow(res, 'Đăng ký tài khoản thành công!');
     } catch (e) {
       this.toast(e.message, 'error');
     }

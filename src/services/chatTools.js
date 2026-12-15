@@ -1,5 +1,5 @@
 const prisma = require('../config/db');
-const { ROLES } = require('../../shared/roles');
+const { isAdmin } = require('../../shared/roles');
 const paymentPolicy = require('../../shared/paymentPolicy');
 const bookingService = require('./bookingService');
 
@@ -106,7 +106,7 @@ function createChatTools(deps = {}) {
     const defs = [...PUBLIC_TOOLS];
     if (user && user.id) {
       defs.push(...USER_TOOLS);
-      if (user.role === ROLES.ADMIN) {
+      if (isAdmin(user)) {
         defs.push(...ADMIN_TOOLS);
       }
     }
@@ -270,7 +270,7 @@ function createChatTools(deps = {}) {
     }
 
     if (name === 'getAdminSummary') {
-      if (!user || user.role !== ROLES.ADMIN) return { error: 'FORBIDDEN' };
+      if (!isAdmin(user)) return { error: 'FORBIDDEN' };
       const [totalUsers, totalVenues, totalBookings] = await Promise.all([
         db.user.count(),
         db.venue.count(),

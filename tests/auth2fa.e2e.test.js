@@ -116,9 +116,22 @@ test('full Email OTP 2FA HTTP round trip on the Express app', async () => {
       },
     });
     assert.equal(register.status, 201);
-    const sessionToken = register.body.data.token;
+    assert.equal(register.body.data.requiresTwoFactor, true);
+    assert.equal(register.body.data.token, undefined);
+    assert.ok(register.body.data.tempToken);
+    assert.match(register.body.data.devOtp, /^\d{6}$/);
+
+    const verifyRegister = await httpRequest(baseUrl, '/auth/2fa/verify-login', {
+      method: 'POST',
+      body: {
+        tempToken: register.body.data.tempToken,
+        otp: register.body.data.devOtp,
+      },
+    });
+    assert.equal(verifyRegister.status, 200);
+    const sessionToken = verifyRegister.body.data.token;
     assert.ok(sessionToken);
-    assert.equal(register.body.data.user.twoFactorEnabled, true);
+    assert.equal(verifyRegister.body.data.user.twoFactorEnabled, true);
 
     // 2. Password login requires Email OTP immediately after registration
     const login = await httpRequest(baseUrl, '/auth/login', {

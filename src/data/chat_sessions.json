@@ -1,0 +1,31 @@
+{
+  "sessions": [
+    {
+      "id": "b7cfb6ee-5186-4815-982b-022deac8010b",
+      "ownerKey": "anon:f2fca05cdf6d65f3a3c95f033b6511067ed94627b9d4122c",
+      "title": "Tìm sân cầu lông Cầu Giấy",
+      "summary": "",
+      "messages": [
+        {
+          "id": "4b02b310-607b-4fb9-b9cb-f9beb86e9a57",
+          "role": "user",
+          "content": "Tìm sân cầu lông Cầu Giấy",
+          "clientMessageId": "msg_1797348387081_71tb09",
+          "createdAt": "2026-12-15T15:26:27.086Z"
+        },
+        {
+          "id": "2a914c99-1c16-47fb-956d-dcd33b7ef088",
+          "role": "user",
+          "content": "Tìm sân cầu lông Cầu Giấy",
+          "clientMessageId": "msg_1797348389935_gtxb5r",
+          "createdAt": "2026-12-15T15:26:29.940Z"
+        }
+      ],
+      "createdAt": "2026-12-15T15:24:26.228Z",
+      "updatedAt": "2026-12-15T15:26:29.940Z"
+    }
+  ],
+  "dailyUsage": {
+    "anon:f2fca05cdf6d65f3a3c95f033b6511067ed94627b9d4122c:2026-12-15": 2
+  }
+}

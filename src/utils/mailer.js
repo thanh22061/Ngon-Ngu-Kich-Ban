@@ -1,6 +1,8 @@
 const nodemailer = require('nodemailer');
 const env = require('../config/environment');
 
+const transporterPoolByFactory = new WeakMap();
+
 function getDefaultSmtpConfig() {
   return {
     host: env.SMTP_HOST,
@@ -10,6 +12,37 @@ function getDefaultSmtpConfig() {
     pass: env.SMTP_PASS,
     from: env.SMTP_FROM,
   };
+}
+
+function getPooledTransporter(smtpConfig, createTransport) {
+  let factoryCache = transporterPoolByFactory.get(createTransport);
+  if (!factoryCache) {
+    factoryCache = new Map();
+    transporterPoolByFactory.set(createTransport, factoryCache);
+  }
+
+  const cacheKey = `${smtpConfig.host}:${smtpConfig.port || 587}:${Boolean(smtpConfig.secure)}:${smtpConfig.user}:${smtpConfig.pass}`;
+  if (!factoryCache.has(cacheKey)) {
+    factoryCache.set(
+      cacheKey,
+      createTransport({
+        pool: true,
+        maxConnections: 5,
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
+        socketTimeout: 15000,
+        host: smtpConfig.host,
+        port: smtpConfig.port || 587,
+        secure: Boolean(smtpConfig.secure),
+        auth: {
+          user: smtpConfig.user,
+          pass: smtpConfig.pass,
+        },
+      })
+    );
+  }
+
+  return factoryCache.get(cacheKey);
 }
 
 /**
@@ -40,15 +73,7 @@ async function sendOtpEmail({ to, fullName, otp, purpose = 'LOGIN' }, deps = {})
       ? 'kích hoạt xác thực 2 lớp (2FA)'
       : 'đăng nhập tài khoản SportZone';
 
-  const transporter = createTransport({
-    host: smtpConfig.host,
-    port: smtpConfig.port || 587,
-    secure: Boolean(smtpConfig.secure),
-    auth: {
-      user: smtpConfig.user,
-      pass: smtpConfig.pass,
-    },
-  });
+  const transporter = getPooledTransporter(smtpConfig, createTransport);
 
   await transporter.sendMail({
     from: smtpConfig.from || smtpConfig.user,

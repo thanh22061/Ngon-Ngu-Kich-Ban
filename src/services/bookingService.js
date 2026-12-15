@@ -3,7 +3,8 @@ const defaultHelpers = require('../utils/dbHelpers');
 const policy = require('../../shared/paymentPolicy');
 const pricing = require('../../shared/pricing');
 const ApiError = require('../utils/apiError');
-const { ROLES } = require('../config/roles');
+const { isAdmin } = require('../config/roles');
+const { assertBookingAccess } = require('../utils/bookingAccess');
 const { generateBookingCode } = require('../utils/dateTime');
 const couponService = require('./couponService');
 const paymentService = require('./paymentService');
@@ -22,15 +23,8 @@ function resolve(deps) {
   };
 }
 
-function isAdmin(actor) {
-  return Boolean(actor && actor.role === ROLES.ADMIN);
-}
-
 function assertAccess(booking, actor) {
-  if (!booking) throw ApiError.notFound('Không tìm thấy đơn đặt sân');
-  if (!isAdmin(actor) && booking.userId !== (actor && actor.id)) {
-    throw ApiError.forbidden('Bạn không phải chủ đơn đặt sân này');
-  }
+  return assertBookingAccess(booking, actor, 'Bạn không phải chủ đơn đặt sân này');
 }
 
 function mapPricingError(error) {

@@ -60,13 +60,6 @@ async function issueAndSendOtp(user, purpose, { enforceCooldown = false } = {}) 
   const now = new Date();
   const expires = new Date(now.getTime() + twoFactor.OTP_TTL_MS);
 
-  const mailRes = await mailer.sendOtpEmail({
-    to: user.email,
-    fullName: user.fullName,
-    otp,
-    purpose,
-  });
-
   await prisma.user.update({
     where: { id: user.id },
     data: {
@@ -76,6 +69,26 @@ async function issueAndSendOtp(user, purpose, { enforceCooldown = false } = {}) 
       twoFactorOtpSentAt: now,
     },
   });
+
+  const mailPayload = {
+    to: user.email,
+    fullName: user.fullName,
+    otp,
+    purpose,
+  };
+
+  // Khi dùng SMTP thật, gửi email bất đồng bộ nền để không chặn HTTP response
+  if (mailer.isSmtpConfigured()) {
+    mailer.sendOtpEmail(mailPayload).catch((err) => {
+      console.error('[2FA SMTP ERROR]', err.message);
+    });
+    return {
+      emailMasked: twoFactor.maskEmail(user.email),
+      deliveryMode: 'SMTP',
+    };
+  }
+
+  const mailRes = await mailer.sendOtpEmail(mailPayload);
 
   return {
     emailMasked: twoFactor.maskEmail(user.email),
@@ -87,19 +100,19 @@ async function issueAndSendOtp(user, purpose, { enforceCooldown = false } = {}) 
 /**
  * Phát hành thử thách OTP 2FA qua email (dùng chung cho đăng nhập Email và Google)
  */
-async function respondWithTwoFactorChallenge(res, user) {
+async function respondWithTwoFactorChallenge(res, user, statusCode = 200) {
   const challenge = await issueAndSendOtp(user, 'LOGIN', { enforceCooldown: false });
   const tempToken = twoFactor.signPendingToken(user.id);
+  const payload = {
+    requiresTwoFactor: true,
+    tempToken,
+    ...challenge,
+  };
+  const message = 'Vui lòng nhập mã OTP 6 số đã gửi về email để hoàn tất đăng nhập';
 
-  return ApiResponse.success(
-    res,
-    {
-      requiresTwoFactor: true,
-      tempToken,
-      ...challenge,
-    },
-    'Vui lòng nhập mã OTP 6 số đã gửi về email để hoàn tất đăng nhập'
-  );
+  return statusCode === 201
+    ? ApiResponse.created(res, payload, message)
+    : ApiResponse.success(res, payload, message);
 }
 
 async function verifyStoredOtp(user, otp) {
@@ -170,12 +183,8 @@ async function register(req, res, next) {
       include: { role: true },
     });
 
-    const token = signToken(user.id);
-
-    return ApiResponse.created(res, {
-      user: sanitizeUser(user),
-      token,
-    }, 'Đăng ký tài khoản thành công');
+    // Bắt buộc xác thực OTP qua email trước khi cấp JWT cho tài khoản mới
+    return await respondWithTwoFactorChallenge(res, user, 201);
   } catch (error) {
     next(error);
   }
