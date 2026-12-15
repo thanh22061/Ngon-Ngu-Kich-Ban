@@ -71,7 +71,9 @@ async function sendOtpEmail({ to, fullName, otp, purpose = 'LOGIN' }, deps = {})
   const actionLabel =
     purpose === 'ENABLE_2FA'
       ? 'kích hoạt xác thực 2 lớp (2FA)'
-      : 'đăng nhập tài khoản SportZone';
+      : purpose === 'DISABLE_2FA'
+        ? 'tắt xác thực 2 lớp (2FA)'
+        : 'đăng nhập tài khoản SportZone';
 
   const transporter = getPooledTransporter(smtpConfig, createTransport);
 

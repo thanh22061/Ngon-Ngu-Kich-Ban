@@ -65,6 +65,8 @@ const COLUMN_MAPS = {
     twoFactorOtpExpires: 'two_factor_otp_expires',
     twoFactorOtpAttempts: 'two_factor_otp_attempts',
     twoFactorOtpSentAt: 'two_factor_otp_sent_at',
+    twoFactorBackupCodes: 'two_factor_backup_codes',
+    refreshTokenHash: 'refresh_token_hash',
     createdAt: 'created_at',
     updatedAt: 'updated_at',
   },

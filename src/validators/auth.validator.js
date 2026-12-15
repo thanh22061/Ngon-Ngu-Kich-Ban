@@ -1,5 +1,6 @@
 const ApiError = require('../utils/apiError');
 const { ROLES } = require('../config/roles');
+const twoFactor = require('../utils/twoFactor');
 
 function validateRegister(req, res, next) {
   const { fullName, email, phone, password, role } = req.body;
@@ -8,8 +9,8 @@ function validateRegister(req, res, next) {
     return next(ApiError.badRequest('Họ và tên phải có tối thiểu 2 ký tự'));
   }
 
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  if (!email || !emailRegex.test(email)) {
+  const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+  if (!email || !emailRegex.test(String(email).trim())) {
     return next(ApiError.badRequest('Định dạng email không hợp lệ'));
   }
 
@@ -39,7 +40,63 @@ function validateLogin(req, res, next) {
   next();
 }
 
+function validateTwoFactorProofBody(body) {
+  const parsed = twoFactor.parseTwoFactorProof(body);
+  if (parsed.type === 'empty') {
+    throw ApiError.badRequest('Vui lòng nhập mã OTP 6 chữ số hoặc mã dự phòng');
+  }
+  if (parsed.type === 'invalid') {
+    throw ApiError.badRequest(
+      parsed.reason === 'backup'
+        ? 'Định dạng mã dự phòng (backup code) không hợp lệ'
+        : 'Vui lòng nhập mã OTP 6 chữ số hoặc mã dự phòng hợp lệ'
+    );
+  }
+}
+
+function validateVerifyTwoFactor(req, res, next) {
+  try {
+    validateTwoFactorProofBody(req.body);
+    next();
+  } catch (error) {
+    next(error);
+  }
+}
+
+function validateOtpCode(req, res, next) {
+  const raw = String((req.body && (req.body.otp ?? req.body.code)) || '').trim();
+  if (!/^\d{6}$/.test(raw)) {
+    return next(ApiError.badRequest('Vui lòng nhập mã OTP gồm 6 chữ số'));
+  }
+  next();
+}
+
+function validateDisableTwoFactor(req, res, next) {
+  const { password } = req.body || {};
+  if (!password || typeof password !== 'string') {
+    return next(ApiError.badRequest('Vui lòng nhập mật khẩu hiện tại để tắt 2FA'));
+  }
+  try {
+    validateTwoFactorProofBody(req.body);
+    next();
+  } catch (error) {
+    next(error);
+  }
+}
+
+function validateRefreshToken(req, res, next) {
+  const { refreshToken } = req.body || {};
+  if (!refreshToken || typeof refreshToken !== 'string') {
+    return next(ApiError.badRequest('Vui lòng cung cấp refreshToken'));
+  }
+  next();
+}
+
 module.exports = {
   validateRegister,
   validateLogin,
+  validateVerifyTwoFactor,
+  validateOtpCode,
+  validateDisableTwoFactor,
+  validateRefreshToken,
 };

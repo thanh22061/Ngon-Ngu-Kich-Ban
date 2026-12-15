@@ -14,6 +14,10 @@ const TWO_FACTOR_COLUMNS_SQL = `
     ALTER TABLE dbo.users ADD [two_factor_otp_attempts] INT NOT NULL CONSTRAINT [DF_users_2fa_attempts] DEFAULT 0;
   IF COL_LENGTH('dbo.users', 'two_factor_otp_sent_at') IS NULL
     ALTER TABLE dbo.users ADD [two_factor_otp_sent_at] DATETIME2 NULL;
+  IF COL_LENGTH('dbo.users', 'two_factor_backup_codes') IS NULL
+    ALTER TABLE dbo.users ADD [two_factor_backup_codes] NVARCHAR(MAX) NULL;
+  IF COL_LENGTH('dbo.users', 'refresh_token_hash') IS NULL
+    ALTER TABLE dbo.users ADD [refresh_token_hash] VARCHAR(255) NULL;
 `;
 
 /**

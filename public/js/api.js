@@ -10089,6 +10089,49 @@ async function verifyFallbackOtp(db, user, otp) {
   saveFallbackDB(db);
 }
 
+function fallbackNormalizeBackupCode(code) {
+  return String(code || '').trim().toUpperCase().replace(/[\s-]+/g, '');
+}
+
+async function generateFallbackBackupCodes(count = 8) {
+  const plainCodes = [];
+  const hashedRecords = [];
+  for (let i = 0; i < count; i += 1) {
+    const raw = Math.floor(Math.random() * 0xffffffff).toString(16).toUpperCase().padStart(8, '0');
+    const formatted = `${raw.slice(0, 4)}-${raw.slice(4)}`;
+    plainCodes.push(formatted);
+    hashedRecords.push({ hash: await fallbackHashOtp(raw), used: false });
+  }
+  return { plainCodes, hashedRecords };
+}
+
+async function verifyFallbackTwoFactorProof(db, user, { otp, code, backupCode } = {}) {
+  const rawBackup = backupCode ? String(backupCode).trim() : '';
+  const rawCode = String(otp !== undefined ? otp : code || '').trim();
+  const tryBackup =
+    Boolean(rawBackup) || (!/^\d{6}$/.test(rawCode) && /^[A-F0-9]{8}$/.test(fallbackNormalizeBackupCode(rawCode)));
+
+  if (tryBackup) {
+    const normalized = fallbackNormalizeBackupCode(rawBackup || rawCode);
+    const records = Array.isArray(user.twoFactorBackupCodes) ? user.twoFactorBackupCodes : [];
+    const inputHash = await fallbackHashOtp(normalized);
+    const matchIdx = records.findIndex((r) => r && !r.used && r.hash === inputHash);
+    if (matchIdx === -1) {
+      throw new Error('Mã dự phòng không chính xác hoặc đã được sử dụng');
+    }
+    records[matchIdx] = { ...records[matchIdx], used: true };
+    user.twoFactorBackupCodes = records;
+    clearFallbackOtp(user);
+    saveFallbackDB(db);
+    return;
+  }
+
+  if (!rawCode) {
+    throw new Error('Vui lòng nhập mã OTP 6 chữ số hoặc mã dự phòng');
+  }
+  await verifyFallbackOtp(db, user, rawCode);
+}
+
 function hydrateVenue(db, v) {
   const sport = db.sports.find((s) => s.id === v.sportId) || db.sports[0];
   const owner = db.users.find((u) => u.id === v.ownerId) || db.users[1];
@@ -10215,19 +10258,54 @@ function buildFallbackQuote(db, body) {
 
 const api = {
   isFallbackMode: false,
+  _refreshPromise: null,
 
   getToken() {
     return localStorage.getItem('sportzone_token');
   },
 
-  setAuth(token, user) {
+  getRefreshToken() {
+    return localStorage.getItem('sportzone_refresh_token');
+  },
+
+  setAuth(token, user, refreshToken) {
     if (token) localStorage.setItem('sportzone_token', token);
     if (user) localStorage.setItem('sportzone_user', JSON.stringify(user));
+    if (refreshToken) localStorage.setItem('sportzone_refresh_token', refreshToken);
   },
 
   clearAuth() {
     localStorage.removeItem('sportzone_token');
+    localStorage.removeItem('sportzone_refresh_token');
     localStorage.removeItem('sportzone_user');
+  },
+
+  async tryRefreshSession() {
+    const refreshToken = this.getRefreshToken();
+    if (!refreshToken) return false;
+    if (this._refreshPromise) return this._refreshPromise;
+
+    this._refreshPromise = (async () => {
+      try {
+        const res = await fetch(`${API_BASE}/auth/refresh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken }),
+        });
+        if (!res.ok) return false;
+        const json = await res.json();
+        const data = json && json.data;
+        if (!data || !data.accessToken) return false;
+        this.setAuth(data.accessToken, data.user || this.getCurrentUser(), data.refreshToken);
+        return true;
+      } catch (_) {
+        return false;
+      } finally {
+        this._refreshPromise = null;
+      }
+    })();
+
+    return this._refreshPromise;
   },
 
   getCurrentUser() {
@@ -10280,8 +10358,20 @@ const api = {
         return this.handleFallback(path, options);
       }
 
-      // Token sai / hết hạn -> tự đăng xuất
-      if (response.status === 401 && token && !path.startsWith('/auth/login')) {
+      // Token sai / hết hạn -> thử làm mới bằng refreshToken 1 lần trước khi đăng xuất
+      if (
+        response.status === 401 &&
+        token &&
+        !options._retriedRefresh &&
+        !path.startsWith('/auth/login') &&
+        !path.startsWith('/auth/refresh') &&
+        !path.startsWith('/auth/2fa/verify-login') &&
+        !path.startsWith('/auth/2fa/resend-login')
+      ) {
+        const refreshed = await this.tryRefreshSession();
+        if (refreshed) {
+          return this.request(path, { ...options, _retriedRefresh: true });
+        }
         this.clearAuth();
         if (window.app) window.app.handleSessionExpired();
         throw new Error('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại');
@@ -10320,9 +10410,27 @@ const api = {
     const [cleanPath, queryString] = path.split('?');
     const params = new URLSearchParams(queryString || '');
 
+    const sanitizeFallbackUser = (targetUser) => {
+      const safeUser = { ...targetUser };
+      delete safeUser.password;
+      delete safeUser.plainPassword;
+      delete safeUser.twoFactorOtpHash;
+      delete safeUser.twoFactorBackupCodes;
+      return safeUser;
+    };
+
+    const buildFallbackSessionResponse = (targetUser) => {
+      const accessToken = `demo-jwt-token-${targetUser.id}`;
+      const refreshToken = `demo-refresh-token-${targetUser.id}-${Date.now()}`;
+      const safeUser = sanitizeFallbackUser(targetUser);
+      this.setAuth(accessToken, safeUser, refreshToken);
+      return { user: safeUser, token: accessToken, accessToken, refreshToken };
+    };
+
     const buildFallbackTwoFactorResponse = async (targetUser) => {
       const challenge = await issueFallbackOtp(db, targetUser, { enforceCooldown: false });
       return {
+        requires2FA: true,
         requiresTwoFactor: true,
         tempToken: `demo-2fa-${targetUser.id}`,
         ...challenge,
@@ -10339,7 +10447,25 @@ const api = {
       if (!user) throw new Error('Email hoặc mật khẩu không chính xác');
       if (user.status !== 'ACTIVE') throw new Error('Tài khoản đã bị khóa hoặc chưa kích hoạt');
 
-      return buildFallbackTwoFactorResponse(user);
+      if (user.twoFactorEnabled) {
+        return buildFallbackTwoFactorResponse(user);
+      }
+      return buildFallbackSessionResponse(user);
+    }
+
+    if (cleanPath === '/auth/refresh' && method === 'POST') {
+      if (!body.refreshToken || !String(body.refreshToken).startsWith('demo-refresh-token-')) {
+        throw new Error('Refresh token không hợp lệ hoặc đã hết hạn');
+      }
+      const userId = Number(String(body.refreshToken).split('-')[3]);
+      const user = db.users.find((u) => Number(u.id) === userId);
+      if (!user) throw new Error('Refresh token không hợp lệ');
+      return buildFallbackSessionResponse(user);
+    }
+
+    if (cleanPath === '/auth/logout' && method === 'POST') {
+      this.clearAuth();
+      return null;
     }
 
     if (cleanPath === '/auth/register' && method === 'POST') {
@@ -10353,11 +10479,11 @@ const api = {
         password: body.password,
         role: ROLES.CUSTOMER,
         status: 'ACTIVE',
-        twoFactorEnabled: true,
+        twoFactorEnabled: false,
       };
       db.users.push(newUser);
       saveFallbackDB(db);
-      return buildFallbackTwoFactorResponse(newUser);
+      return buildFallbackSessionResponse(newUser);
     }
 
     if (cleanPath === '/auth/google-config' && method === 'GET') {
@@ -10420,7 +10546,7 @@ const api = {
           role: ROLES.CUSTOMER,
           avatar: defaultAvatar,
           status: 'ACTIVE',
-          twoFactorEnabled: true,
+          twoFactorEnabled: false,
         };
         db.users.push(user);
         saveFallbackDB(db);
@@ -10432,7 +10558,10 @@ const api = {
         }
       }
 
-      return buildFallbackTwoFactorResponse(user);
+      if (user.twoFactorEnabled) {
+        return buildFallbackTwoFactorResponse(user);
+      }
+      return buildFallbackSessionResponse(user);
     }
 
     if (cleanPath === '/auth/profile' && method === 'PUT') {
@@ -10461,16 +10590,13 @@ const api = {
       return null;
     }
 
-    // 1.1. TWO-FACTOR AUTHENTICATION (EMAIL OTP)
+    // 1.1. TWO-FACTOR AUTHENTICATION (EMAIL OTP + BACKUP CODES)
     if (cleanPath === '/auth/2fa/verify-login' && method === 'POST') {
       const user = findFallbackPendingUser(db, body.tempToken);
       if (!user) throw new Error('Phiên xác minh 2FA không hợp lệ hoặc đã hết hạn');
 
-      await verifyFallbackOtp(db, user, body.otp);
-
-      const updatedUser = { ...user };
-      this.setAuth(`demo-jwt-token-${user.id}`, updatedUser);
-      return { user: updatedUser, token: `demo-jwt-token-${user.id}` };
+      await verifyFallbackTwoFactorProof(db, user, body);
+      return buildFallbackSessionResponse(user);
     }
 
     if (cleanPath === '/auth/2fa/resend-login' && method === 'POST') {
@@ -10496,13 +10622,26 @@ const api = {
       const idx = db.users.findIndex((u) => Number(u.id) === Number(currentUser.id));
       if (idx === -1) throw new Error('Không tìm thấy tài khoản');
 
-      await verifyFallbackOtp(db, db.users[idx], body.otp);
+      await verifyFallbackOtp(db, db.users[idx], body.otp ?? body.code);
+      const { plainCodes, hashedRecords } = await generateFallbackBackupCodes(8);
       db.users[idx].twoFactorEnabled = true;
+      db.users[idx].twoFactorBackupCodes = hashedRecords;
       saveFallbackDB(db);
 
-      const updatedUser = { ...db.users[idx] };
+      const updatedUser = sanitizeFallbackUser(db.users[idx]);
       this.setAuth(this.getToken(), updatedUser);
-      return { user: updatedUser };
+      return { user: updatedUser, backupCodes: plainCodes };
+    }
+
+    if (cleanPath === '/auth/2fa/disable/request' && method === 'POST') {
+      if (!currentUser) throw new Error('Vui lòng đăng nhập');
+      const idx = db.users.findIndex((u) => Number(u.id) === Number(currentUser.id));
+      if (idx === -1) throw new Error('Không tìm thấy tài khoản');
+      if (!db.users[idx].twoFactorEnabled) {
+        throw new Error('Tài khoản hiện chưa bật xác thực 2 lớp (2FA)');
+      }
+
+      return issueFallbackOtp(db, db.users[idx], { enforceCooldown: true });
     }
 
     if (cleanPath === '/auth/2fa/disable' && method === 'POST') {
@@ -10515,11 +10654,14 @@ const api = {
         throw new Error('Mật khẩu hiện tại không chính xác');
       }
 
+      await verifyFallbackTwoFactorProof(db, target, body);
+
       target.twoFactorEnabled = false;
+      target.twoFactorBackupCodes = null;
       clearFallbackOtp(target);
       saveFallbackDB(db);
 
-      const updatedUser = { ...target };
+      const updatedUser = sanitizeFallbackUser(target);
       this.setAuth(this.getToken(), updatedUser);
       return { user: updatedUser };
     }

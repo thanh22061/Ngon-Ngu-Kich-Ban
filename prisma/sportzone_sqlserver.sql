@@ -39,6 +39,8 @@ CREATE TABLE [dbo].[users] (
     [two_factor_otp_expires] DATETIME2 NULL,
     [two_factor_otp_attempts] INT NOT NULL DEFAULT 0,
     [two_factor_otp_sent_at] DATETIME2 NULL,
+    [two_factor_backup_codes] NVARCHAR(MAX) NULL,
+    [refresh_token_hash] VARCHAR(255) NULL,
     [created_at] DATETIME2 NOT NULL DEFAULT CURRENT_TIMESTAMP,
     [updated_at] DATETIME2 NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT [FK_users_roles] FOREIGN KEY ([role_id]) REFERENCES [dbo].[roles]([id])

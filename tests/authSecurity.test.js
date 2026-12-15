@@ -241,9 +241,10 @@ test('googleLogin uses the verified access-token email, not the body email', asy
     assert.equal(error, null);
     assert.equal(res.statusCode, 200);
     assert.equal(createdUser.email, 'verified@gmail.com');
-    assert.equal(res.body.data.requiresTwoFactor, true);
-    assert.ok(res.body.data.tempToken);
-    assert.equal(res.body.data.token, undefined);
+    assert.equal(res.body.data.requires2FA, undefined);
+    assert.ok(res.body.data.accessToken);
+    assert.equal(res.body.data.token, res.body.data.accessToken);
+    assert.ok(res.body.data.refreshToken);
   } finally {
     global.fetch = originalFetch;
   }

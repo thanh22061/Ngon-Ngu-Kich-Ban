@@ -2,15 +2,21 @@ const jwt = require('jsonwebtoken');
 const { JWT_SECRET } = require('../config/environment');
 const ApiError = require('../utils/apiError');
 const prisma = require('../config/db');
+const twoFactor = require('../utils/twoFactor');
+
+function extractBearerToken(req) {
+  const authHeader = req.headers && req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  return authHeader.split(' ')[1] || null;
+}
 
 async function authenticate(req, res, next) {
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    const token = extractBearerToken(req);
+    if (!token) {
       throw ApiError.unauthorized('Vui lòng cung cấp Authorization Token hợp lệ');
     }
 
-    const token = authHeader.split(' ')[1];
     let decoded;
     try {
       decoded = jwt.verify(token, JWT_SECRET);
@@ -18,7 +24,11 @@ async function authenticate(req, res, next) {
       throw ApiError.unauthorized('Token không hợp lệ hoặc đã hết hạn');
     }
 
-    if (!decoded.userId || decoded.purpose === '2fa_pending') {
+    const isPending2FA =
+      decoded.scope === twoFactor.SCOPE_2FA_PENDING || decoded.purpose === twoFactor.SCOPE_2FA_PENDING;
+    const isRefresh = decoded.tokenType === twoFactor.TOKEN_TYPE_REFRESH;
+
+    if (!decoded.userId || isPending2FA || isRefresh) {
       throw ApiError.unauthorized('Token không hợp lệ cho phiên đăng nhập');
     }
 
@@ -47,6 +57,21 @@ async function authenticate(req, res, next) {
 }
 
 /**
+ * Middleware riêng cho bước xác thực 2FA: chỉ chấp nhận tempToken (scope: '2fa_pending')
+ * Đọc từ Authorization: Bearer <tempToken> hoặc req.body.tempToken.
+ */
+function verify2FAToken(req, res, next) {
+  try {
+    const token = extractBearerToken(req) || (req.body && req.body.tempToken);
+    const { pendingUserId } = twoFactor.verifyPendingToken(token);
+    req.pendingUserId = pendingUserId;
+    next();
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
  * Xác thực tùy chọn cho endpoint hỗ trợ cả khách vãng lai và user đăng nhập.
  * Nếu không có Authorization header -> req.user = null và cho đi qua.
  * Nếu có Authorization header -> kiểm tra JWT nghiêm ngặt (sai/hết hạn trả 401).
@@ -61,4 +86,5 @@ async function optionalAuthenticate(req, res, next) {
 }
 
 authenticate.optionalAuthenticate = optionalAuthenticate;
+authenticate.verify2FAToken = verify2FAToken;
 module.exports = authenticate;

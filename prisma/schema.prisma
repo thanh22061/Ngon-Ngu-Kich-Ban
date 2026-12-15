@@ -39,6 +39,8 @@ model User {
   twoFactorOtpExpires  DateTime?      @map("two_factor_otp_expires")
   twoFactorOtpAttempts Int            @default(0) @map("two_factor_otp_attempts")
   twoFactorOtpSentAt   DateTime?      @map("two_factor_otp_sent_at")
+  twoFactorBackupCodes String?        @map("two_factor_backup_codes") @db.NVarChar(Max)
+  refreshTokenHash     String?        @map("refresh_token_hash") @db.VarChar(255)
   venues               Venue[]        @relation("OwnerVenues")
   bookings      Booking[]
   reviews       Review[]

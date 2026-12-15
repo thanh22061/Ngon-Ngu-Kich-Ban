@@ -42,6 +42,8 @@ const app = {
   pendingTwoFactor: null,
   twoFactorResendTimer: null,
   twoFactorEnableChallenge: null,
+  twoFactorDisableChallenge: null,
+  twoFactorBackupCodesOnce: null,
   bookingDraft: {
     date: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
     courtId: null,
@@ -116,14 +118,23 @@ const app = {
 
     const el = document.createElement('div');
     el.className = `toast-enter pointer-events-auto px-4 py-3 rounded-2xl shadow-xl border text-xs font-semibold flex items-center justify-between gap-3 ${colors[type] || colors.info}`;
-    el.innerHTML = `
-      <div class="flex items-center gap-2">
-        <span>${type === 'success' ? '✓' : type === 'error' ? '✕' : 'ℹ'}</span>
-        <span>${message}</span>
-      </div>
-      <button onclick="this.parentElement.remove()" class="text-white/80 hover:text-white font-bold text-sm">&times;</button>
-    `;
-    container.appendChild(el);
+    const contentWrap = document.createElement('div');
+    contentWrap.className = 'flex items-center gap-2';
+    const iconSpan = document.createElement('span');
+    iconSpan.textContent = type === 'success' ? '✓' : type === 'error' ? '✕' : 'ℹ';
+    const msgSpan = document.createElement('span');
+    msgSpan.textContent = String(message ?? '');
+    contentWrap.appendChild(iconSpan);
+    contentWrap.appendChild(msgSpan);
+
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'text-white/80 hover:text-white font-bold text-sm';
+    closeBtn.textContent = '×';
+    closeBtn.onclick = () => el.remove();
+
+    el.appendChild(contentWrap);
+    el.appendChild(closeBtn);
+    container.prepend(el);
     setTimeout(() => {
       if (el.parentElement) el.remove();
     }, 4000);
@@ -5383,11 +5394,28 @@ const app = {
     backdrop.classList.remove('hidden');
   },
 
+  escapeHtml(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  },
+
+  clearTwoFactorUiState() {
+    this.pendingTwoFactor = null;
+    this.twoFactorEnableChallenge = null;
+    this.twoFactorDisableChallenge = null;
+    this.twoFactorBackupCodesOnce = null;
+  },
+
   closeModal() {
     if (this.twoFactorResendTimer) {
       clearInterval(this.twoFactorResendTimer);
       this.twoFactorResendTimer = null;
     }
+    this.twoFactorBackupCodesOnce = null;
     const backdrop = document.getElementById('modal-backdrop');
     backdrop.classList.add('hidden');
   },
@@ -5669,12 +5697,12 @@ const app = {
         body: JSON.stringify(profile),
       });
 
-      if (res.requiresTwoFactor) {
+      if (res.requires2FA || res.requiresTwoFactor) {
         this.renderTwoFactorLoginModal(res);
         return;
       }
 
-      api.setAuth(res.token, res.user);
+      api.setAuth(res.accessToken || res.token, res.user, res.refreshToken);
       this.closeModal();
       this.syncAuthUI();
       this.toast(`Đăng nhập Google thành công! Xin chào ${res.user.fullName}`);
@@ -5691,12 +5719,12 @@ const app = {
   },
 
   completeAuthFlow(res, successMessage) {
-    if (res.requiresTwoFactor) {
+    if (res.requires2FA || res.requiresTwoFactor) {
       this.renderTwoFactorLoginModal(res);
       return;
     }
 
-    api.setAuth(res.token, res.user);
+    api.setAuth(res.accessToken || res.token, res.user, res.refreshToken);
     this.closeModal();
     this.syncAuthUI();
     this.toast(successMessage || `Xin chào ${res.user.fullName}!`);
@@ -5718,44 +5746,74 @@ const app = {
     }
   },
 
-  renderTwoFactorLoginModal(data) {
+  renderTwoFactorLoginModal(data, mode = 'otp') {
     this.pendingTwoFactor = {
       tempToken: data.tempToken,
       emailMasked: data.emailMasked,
       devOtp: data.devOtp,
+      mode,
     };
+
+    const isBackupMode = mode === 'backup';
 
     this.showModal(`
       <div class="p-6">
         <div class="flex items-center justify-between pb-3 mb-4 border-b border-slate-200">
           <div>
             <h3 class="text-base font-extrabold text-slate-900">🔐 Xác Thực 2 Lớp (2FA)</h3>
-            <p class="text-[11px] text-slate-500 mt-0.5">Nhập mã OTP 6 số đã gửi tới <strong>${data.emailMasked || 'email của bạn'}</strong></p>
+            <p class="text-[11px] text-slate-500 mt-0.5">
+              ${isBackupMode
+                ? 'Nhập một trong các mã dự phòng (dùng 1 lần) đã lưu khi bật 2FA'
+                : `Nhập mã OTP 6 số đã gửi tới <strong>${this.escapeHtml(data.emailMasked || 'email của bạn')}</strong>`}
+            </p>
           </div>
           <button onclick="app.closeModal()" class="text-slate-400 hover:text-slate-600 font-bold text-lg">&times;</button>
         </div>
 
-        ${data.devOtp ? `
+        ${!isBackupMode && data.devOtp ? `
           <div class="mb-4 p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs">
             <div class="font-bold text-amber-800 mb-1">⚡ Chế độ Demo (DEV_PREVIEW)</div>
-            <div class="text-amber-700">Mã OTP của bạn là: <strong class="font-mono text-base tracking-widest">${data.devOtp}</strong></div>
+            <div class="text-amber-700">Mã OTP của bạn là: <strong class="font-mono text-base tracking-widest">${this.escapeHtml(data.devOtp)}</strong></div>
           </div>
         ` : ''}
 
+        <div id="2fa-login-error" class="hidden mb-3 p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold"></div>
+
         <div class="space-y-3 text-xs">
-          <div>
-            <label class="block font-bold text-slate-700 mb-1">Mã OTP (6 chữ số)</label>
-            <input id="2fa-otp" type="text" inputmode="numeric" maxlength="6" placeholder="______"
-              class="w-full px-3 py-3 rounded-xl border border-slate-300 text-center font-mono text-lg tracking-[0.5em] font-bold focus:border-brand-600 focus:outline-none" />
-          </div>
-          <button onclick="app.submitTwoFactorLogin()" class="w-full py-2.5 rounded-xl bg-brand-700 hover:bg-brand-800 text-white font-bold text-xs shadow-xs">
+          ${isBackupMode ? `
+            <div>
+              <label class="block font-bold text-slate-700 mb-1">Mã dự phòng (Backup Code)</label>
+              <input id="2fa-backup-code" type="text" maxlength="9" placeholder="XXXX-XXXX"
+                class="w-full px-3 py-3 rounded-xl border border-slate-300 text-center font-mono text-base uppercase tracking-widest font-bold focus:border-brand-600 focus:outline-none" />
+            </div>
+          ` : `
+            <div>
+              <label class="block font-bold text-slate-700 mb-1">Mã OTP (6 chữ số)</label>
+              <input id="2fa-otp" type="text" inputmode="numeric" maxlength="6" placeholder="______"
+                class="w-full px-3 py-3 rounded-xl border border-slate-300 text-center font-mono text-lg tracking-[0.5em] font-bold focus:border-brand-600 focus:outline-none" />
+            </div>
+          `}
+          <button id="2fa-submit-btn" onclick="app.submitTwoFactorLogin()" class="w-full py-2.5 rounded-xl bg-brand-700 hover:bg-brand-800 disabled:opacity-60 text-white font-bold text-xs shadow-xs">
             Xác nhận đăng nhập
           </button>
           <div class="flex items-center justify-between pt-1">
-            <button id="2fa-resend-btn" onclick="app.resendTwoFactorLogin()" disabled
-              class="text-[11px] font-bold text-slate-400 disabled:cursor-not-allowed">
-              Gửi lại mã OTP
-            </button>
+            ${isBackupMode ? `
+              <button onclick="app.renderTwoFactorLoginModal(app.pendingTwoFactor, 'otp')"
+                class="text-[11px] font-bold text-brand-700 hover:underline">
+                ← Dùng mã OTP qua Email
+              </button>
+            ` : `
+              <div class="flex items-center gap-3">
+                <button id="2fa-resend-btn" onclick="app.resendTwoFactorLogin()" disabled
+                  class="text-[11px] font-bold text-slate-400 disabled:cursor-not-allowed">
+                  Gửi lại mã OTP
+                </button>
+                <button onclick="app.renderTwoFactorLoginModal(app.pendingTwoFactor, 'backup')"
+                  class="text-[11px] font-bold text-brand-700 hover:underline">
+                  Dùng mã dự phòng
+                </button>
+              </div>
+            `}
             <button onclick="app.closeModal()" class="text-[11px] font-semibold text-slate-500 hover:text-slate-700">
               Hủy bỏ
             </button>
@@ -5764,7 +5822,9 @@ const app = {
       </div>
     `);
 
-    this.startTwoFactorResendCountdown(60);
+    if (!isBackupMode) {
+      this.startTwoFactorResendCountdown(60);
+    }
   },
 
   startTwoFactorResendCountdown(seconds) {
@@ -5804,25 +5864,58 @@ const app = {
       return;
     }
 
-    const otp = (document.getElementById('2fa-otp')?.value || '').trim();
-    if (!/^\d{6}$/.test(otp)) {
-      this.toast('Vui lòng nhập mã OTP gồm 6 chữ số', 'error');
-      return;
+    const isBackupMode = this.pendingTwoFactor.mode === 'backup';
+    const errEl = document.getElementById('2fa-login-error');
+    const btn = document.getElementById('2fa-submit-btn');
+    const showErr = (msg) => {
+      if (errEl) {
+        errEl.textContent = msg;
+        errEl.classList.remove('hidden');
+      }
+      this.toast(msg, 'error');
+    };
+
+    const payload = { tempToken: this.pendingTwoFactor.tempToken };
+    if (isBackupMode) {
+      const backupCode = (document.getElementById('2fa-backup-code')?.value || '').trim();
+      if (!backupCode) {
+        showErr('Vui lòng nhập mã dự phòng');
+        return;
+      }
+      payload.backupCode = backupCode;
+    } else {
+      const otp = (document.getElementById('2fa-otp')?.value || '').trim();
+      if (!/^\d{6}$/.test(otp)) {
+        showErr('Vui lòng nhập mã OTP gồm 6 chữ số');
+        return;
+      }
+      payload.otp = otp;
+    }
+
+    if (errEl) errEl.classList.add('hidden');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Đang xác thực...';
     }
 
     try {
       const res = await api.request('/auth/2fa/verify-login', {
         method: 'POST',
-        body: JSON.stringify({ tempToken: this.pendingTwoFactor.tempToken, otp }),
+        body: JSON.stringify(payload),
       });
-      api.setAuth(res.token, res.user);
+      api.setAuth(res.accessToken || res.token, res.user, res.refreshToken);
       this.pendingTwoFactor = null;
       this.closeModal();
       this.syncAuthUI();
       this.toast(`Xác thực 2 lớp thành công! Xin chào ${res.user.fullName}`);
       this.handlePostAuthRedirect(res.user);
     } catch (e) {
-      this.toast(e.message, 'error');
+      showErr(e.message);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Xác nhận đăng nhập';
+      }
     }
   },
 
@@ -5868,29 +5961,65 @@ const app = {
 
     const twoFactorEnabled = Boolean(user.twoFactorEnabled);
     const enableChallenge = this.twoFactorEnableChallenge;
+    const disableChallenge = this.twoFactorDisableChallenge;
+    const backupCodesOnce = this.twoFactorBackupCodesOnce;
 
-    const twoFactorSection = twoFactorEnabled
+    const twoFactorSection = backupCodesOnce
       ? `
         <div class="space-y-3">
-          <div class="flex items-center gap-2 p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800">
-            <span class="text-base">✅</span>
-            <span class="text-[11px] font-semibold">2FA qua Email đang được bật. Mỗi lần đăng nhập bạn sẽ nhập mã OTP 6 số gửi tới email.</span>
+          <div class="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+            <div class="font-extrabold mb-1">⚠️ Lưu lại 8 mã dự phòng ngay bây giờ</div>
+            <div>Các mã này chỉ hiển thị <strong>duy nhất 1 lần</strong>. Mỗi mã dùng 1 lần để đăng nhập khi bạn không nhận được email OTP.</div>
           </div>
-          <div>
-            <label class="block font-bold text-slate-700 mb-1">Nhập mật khẩu hiện tại để tắt 2FA</label>
-            <input id="prof-2fa-password" type="password" placeholder="Mật khẩu hiện tại" class="w-full px-3 py-2 rounded-xl border border-slate-200" />
+          <div class="grid grid-cols-2 gap-2 p-3 rounded-2xl bg-slate-900 text-emerald-300 font-mono text-xs text-center">
+            ${backupCodesOnce.map((c) => `<div class="py-1 rounded bg-slate-800 tracking-wider">${this.escapeHtml(c)}</div>`).join('')}
           </div>
-          <button onclick="app.disable2FA()" class="w-full py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs shadow-2xs transition">
-            Tắt xác thực 2 lớp
-          </button>
+          <div class="flex gap-2">
+            <button onclick="app.copyBackupCodes()" class="flex-1 py-2 rounded-xl bg-brand-700 hover:bg-brand-800 text-white font-bold text-xs">
+              📋 Sao chép mã
+            </button>
+            <button onclick="app.dismissBackupCodes()" class="flex-1 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs">
+              Tôi đã lưu
+            </button>
+          </div>
         </div>
       `
+      : twoFactorEnabled
+        ? `
+          <div class="space-y-3">
+            <div class="flex items-center gap-2 p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800">
+              <span class="text-base">✅</span>
+              <span class="text-[11px] font-semibold">2FA qua Email đang được bật. Mỗi lần đăng nhập bạn sẽ nhập mã OTP 6 số gửi tới email (hoặc mã dự phòng).</span>
+            </div>
+            ${disableChallenge ? `
+              <div class="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-[11px] text-amber-800">
+                Mã OTP xác nhận tắt 2FA đã gửi tới <strong>${this.escapeHtml(disableChallenge.emailMasked || user.email)}</strong>.
+                ${disableChallenge.devOtp ? `<div class="mt-1">⚡ OTP Demo: <strong class="font-mono text-sm tracking-widest">${this.escapeHtml(disableChallenge.devOtp)}</strong></div>` : ''}
+              </div>
+            ` : `
+              <button onclick="app.requestDisable2FA()" class="w-full py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px] transition">
+                Gửi mã OTP xác nhận tắt 2FA qua Email
+              </button>
+            `}
+            <div>
+              <label class="block font-bold text-slate-700 mb-1">Mật khẩu hiện tại</label>
+              <input id="prof-2fa-password" type="password" placeholder="Mật khẩu hiện tại" class="w-full px-3 py-2 rounded-xl border border-slate-200" />
+            </div>
+            <div>
+              <label class="block font-bold text-slate-700 mb-1">Mã OTP 6 số (hoặc mã dự phòng)</label>
+              <input id="prof-2fa-code" type="text" placeholder="123456 hoặc XXXX-XXXX" class="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+            </div>
+            <button onclick="app.disable2FA()" class="w-full py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs shadow-2xs transition">
+              Tắt xác thực 2 lớp
+            </button>
+          </div>
+        `
       : enableChallenge
         ? `
           <div class="space-y-3">
             <div class="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-[11px] text-amber-800">
-              Mã OTP đã gửi tới <strong>${enableChallenge.emailMasked || user.email}</strong>.
-              ${enableChallenge.devOtp ? `<div class="mt-1">⚡ OTP Demo: <strong class="font-mono text-sm tracking-widest">${enableChallenge.devOtp}</strong></div>` : ''}
+              Mã OTP đã gửi tới <strong>${this.escapeHtml(enableChallenge.emailMasked || user.email)}</strong>.
+              ${enableChallenge.devOtp ? `<div class="mt-1">⚡ OTP Demo: <strong class="font-mono text-sm tracking-widest">${this.escapeHtml(enableChallenge.devOtp)}</strong></div>` : ''}
             </div>
             <div>
               <label class="block font-bold text-slate-700 mb-1">Nhập mã OTP để kích hoạt</label>
@@ -6005,12 +6134,28 @@ const app = {
       });
       api.setAuth(api.getToken(), res.user);
       this.twoFactorEnableChallenge = null;
+      this.twoFactorBackupCodesOnce = Array.isArray(res.backupCodes) ? res.backupCodes : null;
       this.syncAuthUI();
-      this.closeModal();
-      this.toast('Đã bật xác thực 2 lớp (2FA) qua Email thành công!');
+      this.openProfileModal();
+      this.toast('Đã bật xác thực 2 lớp (2FA)! Hãy lưu lại 8 mã dự phòng.');
     } catch (e) {
       this.toast(e.message, 'error');
     }
+  },
+
+  copyBackupCodes() {
+    if (!this.twoFactorBackupCodesOnce) return;
+    const text = this.twoFactorBackupCodesOnce.join('\n');
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => this.toast('Đã sao chép 8 mã dự phòng!'));
+    } else {
+      this.toast('Hãy tự sao chép các mã trên màn hình');
+    }
+  },
+
+  dismissBackupCodes() {
+    this.twoFactorBackupCodesOnce = null;
+    this.openProfileModal();
   },
 
   cancelEnable2FA() {
@@ -6018,18 +6163,31 @@ const app = {
     this.openProfileModal();
   },
 
+  async requestDisable2FA() {
+    try {
+      const res = await api.request('/auth/2fa/disable/request', { method: 'POST' });
+      this.twoFactorDisableChallenge = res;
+      this.openProfileModal();
+      this.toast('Đã gửi mã OTP xác nhận tắt 2FA tới email của bạn');
+    } catch (e) {
+      this.toast(e.message, 'error');
+    }
+  },
+
   async disable2FA() {
     const password = document.getElementById('prof-2fa-password')?.value;
-    if (!password) {
-      this.toast('Vui lòng nhập mật khẩu hiện tại để tắt 2FA', 'error');
+    const code = (document.getElementById('prof-2fa-code')?.value || '').trim();
+    if (!password || !code) {
+      this.toast('Vui lòng nhập mật khẩu hiện tại và mã OTP (hoặc mã dự phòng)', 'error');
       return;
     }
     try {
       const res = await api.request('/auth/2fa/disable', {
         method: 'POST',
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({ password, code }),
       });
       api.setAuth(api.getToken(), res.user);
+      this.twoFactorDisableChallenge = null;
       this.syncAuthUI();
       this.closeModal();
       this.toast('Đã tắt xác thực 2 lớp (2FA)');
@@ -6089,7 +6247,13 @@ const app = {
     }
   },
 
-  logout() {
+  async logout() {
+    try {
+      if (api.getToken()) {
+        await api.request('/auth/logout', { method: 'POST' });
+      }
+    } catch (_) {}
+    this.clearTwoFactorUiState();
     api.clearAuth();
     this.syncAuthUI();
     this.toast('Đã đăng xuất tài khoản');

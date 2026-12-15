@@ -19,13 +19,63 @@ test('maskEmail hides middle characters while preserving domain', () => {
   assert.equal(twoFactor.maskEmail('ab@gmail.com'), 'a***@gmail.com');
 });
 
-test('signPendingToken & verifyPendingToken reject normal session tokens', () => {
+test('signPendingToken & verifyPendingToken use scope 2fa_pending and reject access/refresh tokens', () => {
   const pending = twoFactor.signPendingToken(42);
+  const raw = jwt.verify(pending, JWT_SECRET);
+  assert.equal(raw.scope, '2fa_pending');
   const decoded = twoFactor.verifyPendingToken(pending);
   assert.equal(decoded.pendingUserId, 42);
 
-  const normalSessionToken = jwt.sign({ userId: 42 }, JWT_SECRET, { expiresIn: '1h' });
-  assert.throws(() => twoFactor.verifyPendingToken(normalSessionToken), /không hợp lệ/i);
+  const accessToken = twoFactor.signAccessToken(42);
+  assert.throws(() => twoFactor.verifyPendingToken(accessToken), /không hợp lệ/i);
+
+  const refreshToken = twoFactor.signRefreshToken(42);
+  assert.throws(() => twoFactor.verifyPendingToken(refreshToken), /không hợp lệ/i);
+});
+
+test('signAccessToken & signRefreshToken produce distinct token types and hashToken verifies safely', () => {
+  const accessToken = twoFactor.signAccessToken(7);
+  const accessPayload = jwt.verify(accessToken, JWT_SECRET);
+  assert.equal(accessPayload.userId, 7);
+  assert.equal(accessPayload.tokenType, 'access');
+
+  const refreshToken = twoFactor.signRefreshToken(7);
+  const refreshPayload = twoFactor.verifyRefreshToken(refreshToken);
+  assert.equal(refreshPayload.userId, 7);
+  assert.equal(refreshPayload.tokenType, 'refresh');
+  assert.ok(refreshPayload.jti);
+
+  // Access token không thể dùng như refresh token
+  assert.throws(() => twoFactor.verifyRefreshToken(accessToken), /không hợp lệ/i);
+
+  const hashed = twoFactor.hashToken(refreshToken);
+  assert.equal(twoFactor.verifyTokenHash(refreshToken, hashed), true);
+  assert.equal(twoFactor.verifyTokenHash('wrong-token', hashed), false);
+});
+
+test('generateBackupCodes tạo 8 mã hash bằng bcrypt và consumeBackupCode chỉ cho dùng 1 lần', async () => {
+  const { plainCodes, hashedRecords } = await twoFactor.generateBackupCodes(8);
+  assert.equal(plainCodes.length, 8);
+  assert.equal(hashedRecords.length, 8);
+  assert.match(plainCodes[0], /^[A-F0-9]{4}-[A-F0-9]{4}$/);
+  assert.ok(hashedRecords[0].hash.startsWith('$2'), 'Backup code phải được hash bằng bcrypt');
+  assert.equal(hashedRecords[0].used, false);
+
+  const serialized = JSON.stringify(hashedRecords);
+  // Chấp nhận nhập chữ thường không dấu gạch ngang
+  const firstInput = plainCodes[0].toLowerCase().replace('-', '');
+  const firstUse = await twoFactor.consumeBackupCode(firstInput, serialized);
+  assert.equal(firstUse.matched, true);
+  const updatedRecords = JSON.parse(firstUse.updatedSerialized);
+  assert.equal(updatedRecords[0].used, true);
+
+  // Dùng lại cùng mã lần 2 phải bị từ chối
+  const secondUse = await twoFactor.consumeBackupCode(plainCodes[0], firstUse.updatedSerialized);
+  assert.equal(secondUse.matched, false);
+
+  // Mã sai bị từ chối
+  const invalidUse = await twoFactor.consumeBackupCode('FFFF-0000', firstUse.updatedSerialized);
+  assert.equal(invalidUse.matched, false);
 });
 
 test('getResendWaitSeconds enforces 60s cooldown', () => {
