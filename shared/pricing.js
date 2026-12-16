@@ -792,6 +792,12 @@
     return Math.min.apply(null, prices);
   }
 
+  function todayGmt7Iso(now) {
+    const base = now ? new Date(now) : new Date();
+    const gmt7 = new Date(base.getTime() + GMT7_OFFSET_MINUTES * 60 * 1000);
+    return gmt7.toISOString().slice(0, 10);
+  }
+
   return {
     SLOT_MINUTES,
     GMT7_OFFSET_MINUTES,
@@ -805,6 +811,7 @@
     rangesOverlap,
     normalizeDayOfWeek,
     getGmt7DayOfWeek,
+    todayGmt7Iso,
     parseBusinessMoment,
     normalizePriceRules,
     calculatePrice,

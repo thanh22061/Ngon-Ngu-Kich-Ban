@@ -104,6 +104,15 @@ async function create(req, res, next) {
       return next(ApiError.conflict('Mã giảm giá này đã tồn tại'));
     }
 
+    const parsedValidUntil = pricing.parseBusinessMoment(validUntil, true);
+    if (!parsedValidUntil) {
+      return next(ApiError.badRequest('Ngày hết hạn (validUntil) không hợp lệ'));
+    }
+    const parsedValidFrom = validFrom ? pricing.parseBusinessMoment(validFrom, false) : new Date();
+    if (!parsedValidFrom) {
+      return next(ApiError.badRequest('Ngày bắt đầu (validFrom) không hợp lệ'));
+    }
+
     const coupon = await prisma.coupon.create({
       data: {
         code: normalizedCode,
@@ -112,8 +121,8 @@ async function create(req, res, next) {
         discountAmount: type === pricing.COUPON_DISCOUNT_TYPES.FIXED ? Math.round(fixed) : null,
         maxDiscount: maxDiscount ? Number(maxDiscount) : null,
         minOrderAmount: minOrderAmount ? Number(minOrderAmount) : null,
-        validFrom: validFrom ? pricing.parseBusinessMoment(validFrom, false) : new Date(),
-        validUntil: pricing.parseBusinessMoment(validUntil, true),
+        validFrom: parsedValidFrom,
+        validUntil: parsedValidUntil,
         usageLimit: usageLimit ? parseInt(usageLimit) : 100,
         isActive: true,
       },

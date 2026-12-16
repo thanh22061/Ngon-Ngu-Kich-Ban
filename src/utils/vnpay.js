@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const { BASE_URL } = require('../config/environment');
+const { GMT7_OFFSET_MINUTES } = require('../../shared/pricing');
 
 /**
  * Tiện ích VNPay: dựng URL và xác thực chữ ký HMAC-SHA512.
@@ -41,7 +42,7 @@ function formatVnpayDate(date) {
   const d = date ? new Date(date) : new Date();
   const pad = (n) => String(n).padStart(2, '0');
   // VNPay dùng giờ GMT+7 bất kể TZ máy chủ
-  const gmt7 = new Date(d.getTime() + 7 * 60 * 60 * 1000);
+  const gmt7 = new Date(d.getTime() + GMT7_OFFSET_MINUTES * 60 * 1000);
   return (
     `${gmt7.getUTCFullYear()}${pad(gmt7.getUTCMonth() + 1)}${pad(gmt7.getUTCDate())}` +
     `${pad(gmt7.getUTCHours())}${pad(gmt7.getUTCMinutes())}${pad(gmt7.getUTCSeconds())}`

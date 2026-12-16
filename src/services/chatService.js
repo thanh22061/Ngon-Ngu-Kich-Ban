@@ -9,6 +9,7 @@ const { createChatTools } = require('./chatTools');
 const { isAdmin } = require('../config/roles');
 const paymentPolicy = require('../../shared/paymentPolicy');
 const pricing = require('../../shared/pricing');
+const { stripVietnameseAccents } = require('../utils/text');
 
 const SPORT_KEYWORDS = [
   { key: 'pickleball', patterns: ['pickleball', 'pickle', 'píc'] },
@@ -36,11 +37,7 @@ const DISTRICT_LIST = [
 ];
 
 function normalizeText(str) {
-  return String(str || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/g, 'd');
+  return stripVietnameseAccents(str);
 }
 
 async function buildLocalFallbackReply(text, actor, chatTools) {
@@ -181,7 +178,7 @@ const MAX_MESSAGES_PER_SESSION = 100;
 const MAX_SESSIONS_PER_USER = 20;
 
 function todayKey() {
-  return new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return pricing.todayGmt7Iso();
 }
 
 function ownerKey(actor) {

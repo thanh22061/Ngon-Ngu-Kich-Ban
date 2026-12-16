@@ -4,16 +4,13 @@ const ApiResponse = require('../utils/apiResponse');
 const pricing = require('../../shared/pricing');
 const policy = require('../../shared/paymentPolicy');
 const bookingService = require('../services/bookingService');
+const { stripVietnameseAccents } = require('../utils/text');
 
 /**
  * Helper tạo slug từ tên tiếng Việt
  */
 function slugify(str) {
-  return str
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/g, 'd')
+  return stripVietnameseAccents(str)
     .replace(/[^a-z0-9\s-]/g, '')
     .trim()
     .replace(/\s+/g, '-');
@@ -164,8 +161,11 @@ async function getAvailability(req, res, next) {
     const { id } = req.params;
     const { date } = req.query;
 
-    const targetDateStr = date || new Date().toISOString().slice(0, 10);
+    const targetDateStr = date || pricing.todayGmt7Iso();
     const targetDate = new Date(`${targetDateStr}T00:00:00Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(targetDateStr)) || Number.isNaN(targetDate.getTime())) {
+      return next(ApiError.badRequest('Định dạng ngày không hợp lệ (YYYY-MM-DD)'));
+    }
     const now = new Date();
 
     // Kiểm tra lười: đơn PENDING quá hạn phải được nhả slot trước khi tính lịch trống.
@@ -408,7 +408,6 @@ async function update(req, res, next) {
               venueId,
               facilityId: parseInt(fid),
             })),
-            skipDuplicates: true,
           });
         }
       }

@@ -89,6 +89,14 @@ async function listVenueBookings(req, res, next) {
     const { venueId, status, date } = req.query;
     const { page, limit, skip } = ApiResponse.parsePagination(req.query, 20);
 
+    let parsedBookingDate;
+    if (date) {
+      parsedBookingDate = new Date(date);
+      if (Number.isNaN(parsedBookingDate.getTime())) {
+        return next(ApiError.badRequest('Định dạng ngày không hợp lệ (YYYY-MM-DD)'));
+      }
+    }
+
     const where = {
       court: {
         venue: {
@@ -96,7 +104,7 @@ async function listVenueBookings(req, res, next) {
         },
       },
       ...(status ? { status } : {}),
-      ...(date ? { bookingDate: new Date(date) } : {}),
+      ...(parsedBookingDate ? { bookingDate: parsedBookingDate } : {}),
     };
 
     const [bookings, total] = await Promise.all([

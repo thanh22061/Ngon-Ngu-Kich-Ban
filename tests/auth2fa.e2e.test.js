@@ -110,7 +110,7 @@ test('full Email OTP 2FA, backup codes, refresh token & disable flow on Express 
       method: 'POST',
       body: {
         fullName: 'E2E Two Factor',
-        email: 'e2e.2fa@example.com',
+        email: 'e2e.2fa@gmail.com',
         phone: '0987654321',
         password: 'password123',
         role: 'CUSTOMER',
@@ -124,7 +124,7 @@ test('full Email OTP 2FA, backup codes, refresh token & disable flow on Express 
     // 2. Đăng nhập khi chưa bật 2FA -> trả thẳng access + refresh token
     const loginPlain = await httpRequest(baseUrl, '/auth/login', {
       method: 'POST',
-      body: { email: 'e2e.2fa@example.com', password: 'password123' },
+      body: { email: 'e2e.2fa@gmail.com', password: 'password123' },
     });
     assert.equal(loginPlain.status, 200);
     assert.equal(loginPlain.body.data.requires2FA, undefined);
@@ -167,7 +167,7 @@ test('full Email OTP 2FA, backup codes, refresh token & disable flow on Express 
     // 5. Đăng nhập sau khi bật 2FA -> KHÔNG trả access token, trả requires2FA + tempToken
     const login2fa = await httpRequest(baseUrl, '/auth/login', {
       method: 'POST',
-      body: { email: 'e2e.2fa@example.com', password: 'password123' },
+      body: { email: 'e2e.2fa@gmail.com', password: 'password123' },
     });
     assert.equal(login2fa.status, 200);
     assert.equal(login2fa.body.data.requires2FA, true);
@@ -222,7 +222,7 @@ test('full Email OTP 2FA, backup codes, refresh token & disable flow on Express 
     // 10. Đăng nhập sau khi tắt 2FA -> đăng nhập thẳng không cần OTP
     const loginAfterDisable = await httpRequest(baseUrl, '/auth/login', {
       method: 'POST',
-      body: { email: 'e2e.2fa@example.com', password: 'password123' },
+      body: { email: 'e2e.2fa@gmail.com', password: 'password123' },
     });
     assert.equal(loginAfterDisable.status, 200);
     assert.equal(loginAfterDisable.body.data.requires2FA, undefined);

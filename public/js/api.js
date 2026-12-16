@@ -10336,7 +10336,7 @@ const api = {
         headers,
       });
 
-      const json = await response.json();
+      const json = await response.json().catch(() => ({}));
 
       // Nếu lỗi 500 do DB hoặc môi trường chưa có SQL Server, chuyển sang Fallback Handler
       if (response.status >= 500) {
@@ -10364,7 +10364,9 @@ const api = {
       }
 
       if (!response.ok) {
-        throw new Error(json.message || 'Có lỗi xảy ra');
+        const err = new Error(json.message || 'Có lỗi xảy ra');
+        err.status = response.status;
+        throw err;
       }
 
       this.isFallbackMode = false;
@@ -10421,6 +10423,21 @@ const api = {
       };
     };
 
+    const isFallbackRealEmail = (rawEmail) => {
+      const userEmail = String(rawEmail || '').trim().toLowerCase();
+      const domain = userEmail.includes('@') ? userEmail.split('@').pop() : '';
+      const blockedDomains = ['example.com', 'example.org', 'example.net', 'test.com', 'localhost', 'invalid', 'sportzone.vn'];
+      const blockedSuffixes = ['.test', '.example', '.invalid', '.localhost', '.local'];
+      return (
+        /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(userEmail) &&
+        !blockedDomains.includes(domain) &&
+        !blockedSuffixes.some((s) => domain.endsWith(s))
+      );
+    };
+
+    const requiresFallbackLoginOtp = (targetUser) =>
+      Boolean(targetUser && (targetUser.twoFactorEnabled || (isAdmin(targetUser) && isFallbackRealEmail(targetUser.email))));
+
     // 1. AUTH
     if (cleanPath === '/auth/login' && method === 'POST') {
       const user = db.users.find(
@@ -10431,7 +10448,7 @@ const api = {
       if (!user) throw new Error('Email hoặc mật khẩu không chính xác');
       if (user.status !== 'ACTIVE') throw new Error('Tài khoản đã bị khóa hoặc chưa kích hoạt');
 
-      if (user.twoFactorEnabled) {
+      if (requiresFallbackLoginOtp(user)) {
         return buildFallbackTwoFactorResponse(user);
       }
       return buildFallbackSessionResponse(user);
@@ -10542,19 +10559,23 @@ const api = {
         }
       }
 
-      if (user.twoFactorEnabled) {
+      if (requiresFallbackLoginOtp(user)) {
         return buildFallbackTwoFactorResponse(user);
       }
       return buildFallbackSessionResponse(user);
     }
 
     if (cleanPath === '/auth/profile' && method === 'PUT') {
-      const idx = db.users.findIndex((u) => u.id === currentUser.id);
+      if (!currentUser) throw new Error('Vui lòng đăng nhập');
+      const idx = db.users.findIndex((u) => Number(u.id) === Number(currentUser.id));
       if (idx !== -1) {
         db.users[idx] = { ...db.users[idx], ...body };
         saveFallbackDB(db);
-        return { user: db.users[idx] };
+        const safeUser = sanitizeFallbackUser(db.users[idx]);
+        localStorage.setItem('sportzone_user', JSON.stringify(safeUser));
+        return { user: safeUser };
       }
+      throw new Error('Không tìm thấy tài khoản');
     }
 
     if (cleanPath === '/auth/change-password' && method === 'PUT') {
@@ -10596,6 +10617,9 @@ const api = {
       if (idx === -1) throw new Error('Không tìm thấy tài khoản');
       if (db.users[idx].twoFactorEnabled) {
         throw new Error('Xác thực 2 lớp (2FA) đã được bật trên tài khoản này');
+      }
+      if (!isFallbackRealEmail(db.users[idx].email)) {
+        throw new Error('Email không chính xác');
       }
 
       return issueFallbackOtp(db, db.users[idx], { enforceCooldown: true });
@@ -11055,6 +11079,7 @@ const api = {
       booking.payment.paidAmount = booking.payment.amount;
       booking.payment.paymentMethod = policy.PAYMENT_METHOD.VNPAY;
       booking.payment.paidAt = new Date().toISOString();
+      booking.paidAmount = booking.payment.amount;
       booking.status = policy.BOOKING_STATUS.CONFIRMED;
       booking.holdExpiresAt = null;
       consumeFallbackCoupon(db, booking);
@@ -11100,6 +11125,7 @@ const api = {
       booking.payment.paidAmount = booking.payment.amount;
       booking.payment.confirmedBy = currentUser.id;
       booking.payment.paidAt = new Date().toISOString();
+      booking.paidAmount = booking.payment.amount;
       booking.status = policy.BOOKING_STATUS.CONFIRMED;
       booking.holdExpiresAt = null;
       consumeFallbackCoupon(db, booking);

@@ -68,24 +68,33 @@
 
     let currentSessionId = null;
     let isSending = false;
+    let failedAuthToken = null;
 
-    let skipAuthHeader = false;
-
-    function authHeaders() {
-      if (skipAuthHeader) return { 'Content-Type': 'application/json' };
-      const token =
+    function getStoredToken() {
+      return (
         localStorage.getItem('sportzone_token') ||
         localStorage.getItem('token') ||
-        localStorage.getItem('accessToken');
-      return token ? { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json' };
+        localStorage.getItem('accessToken') ||
+        null
+      );
+    }
+
+    function authHeaders() {
+      const token = getStoredToken();
+      if (!token || token === failedAuthToken) {
+        return { 'Content-Type': 'application/json' };
+      }
+      return { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
     }
 
     async function apiCall(url, opts = {}) {
+      const tokenUsed = getStoredToken();
       const headers = { ...authHeaders(), ...(opts.headers || {}) };
       let res = await fetch(url, { ...opts, credentials: 'include', headers });
       if (res.status === 401 && headers.Authorization) {
         // Token cũ/offline không hợp lệ -> chuyển sang phiên khách vãng lai bằng cookie
-        skipAuthHeader = true;
+        // Nếu người dùng đăng nhập lại với token mới, tự động dùng lại Authorization.
+        failedAuthToken = tokenUsed;
         const retryHeaders = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
         delete retryHeaders.Authorization;
         res = await fetch(url, { ...opts, credentials: 'include', headers: retryHeaders });
@@ -133,7 +142,9 @@
           btn.type = 'button';
           btn.textContent = s.title;
           btn.style.cssText = `font-size:11px;padding:3px 8px;border-radius:6px;border:1px solid #cbd5e1;white-space:nowrap;cursor:pointer;background:${s.id === currentSessionId ? '#e0f2fe' : '#fff'};`;
-          btn.onclick = () => selectSession(s.id);
+          btn.onclick = () => selectSession(s.id).catch((err) => {
+            messagesEl.innerHTML = `<div style="color:#64748b;text-align:center;padding:20px;">${escapeHtml(err?.message || 'Chatbot cần kết nối server')}</div>`;
+          });
           sessionsEl.appendChild(btn);
         }
         if (!currentSessionId && list.length > 0) {
@@ -197,7 +208,9 @@
       if (!open) loadSessions();
     };
     closeBtn.onclick = () => { panel.style.display = 'none'; };
-    newBtn.onclick = () => createNewSession();
+    newBtn.onclick = () => createNewSession().catch((err) => {
+      messagesEl.innerHTML = `<div style="color:#64748b;text-align:center;padding:20px;">${escapeHtml(err?.message || 'Chatbot cần kết nối server')}</div>`;
+    });
     form.onsubmit = (e) => {
       e.preventDefault();
       const val = input.value;

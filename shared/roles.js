@@ -15,7 +15,9 @@
   });
 
   function hasRole(user, role) {
-    return Boolean(user && user.role === role);
+    if (!user || !user.role) return false;
+    const roleName = typeof user.role === 'string' ? user.role : user.role.name;
+    return roleName === role;
   }
 
   function isAdmin(user) {

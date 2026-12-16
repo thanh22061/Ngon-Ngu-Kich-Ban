@@ -32,11 +32,13 @@ const TEMPLATES = {
     message: `Đơn ${booking.bookingCode} đã hết thời gian giữ chỗ và bị hủy tự động.`,
     type: 'BOOKING',
   }),
-  BOOKING_CANCELLED: ({ booking, refundAmount, refundable }) => ({
+  BOOKING_CANCELLED: ({ booking, refundAmount, refundable, refundReason }) => ({
     title: 'Hủy đơn đặt sân',
     message: refundable
       ? `Đơn ${booking.bookingCode} đã hủy. Số tiền ${refundAmount.toLocaleString('vi-VN')}đ sẽ được hoàn trong thời gian sớm nhất.`
-      : `Đơn ${booking.bookingCode} đã hủy và không đủ điều kiện hoàn tiền (hủy trong vòng ${policy.REFUND_MIN_HOURS} giờ trước giờ chơi).`,
+      : refundReason === 'NO_PAID_AMOUNT'
+        ? `Đơn ${booking.bookingCode} đã được hủy.`
+        : `Đơn ${booking.bookingCode} đã hủy và không đủ điều kiện hoàn tiền (hủy trong vòng ${policy.REFUND_MIN_HOURS} giờ trước giờ chơi).`,
     type: 'BOOKING',
   }),
   BOOKING_CANCELLED_ADMIN: ({ booking }) => ({
@@ -48,6 +50,16 @@ const TEMPLATES = {
     title: 'Đã hoàn tiền',
     message: `Đơn ${booking.bookingCode} đã được hoàn ${refundAmount.toLocaleString('vi-VN')}đ.`,
     type: 'PAYMENT',
+  }),
+  VENUE_STATUS_UPDATED: ({ venueName, status }) => ({
+    title: 'Cập nhật trạng thái kiểm duyệt cụm sân',
+    message: `Cụm sân "${venueName}" của bạn đã được chuyển sang trạng thái: ${status}.`,
+    type: 'SYSTEM',
+  }),
+  REVIEW_SUBMITTED: ({ rating, courtName }) => ({
+    title: 'Cảm ơn bạn đã đánh giá',
+    message: `Bạn đã gửi đánh giá ${rating} sao cho ${courtName}.`,
+    type: 'SYSTEM',
   }),
   REFUND_NEEDED: ({ booking, refundAmount }) => ({
     title: 'Cần hoàn tiền cho khách',

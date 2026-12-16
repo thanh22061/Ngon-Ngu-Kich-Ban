@@ -8,7 +8,12 @@ function parseCookies(cookieHeader = '') {
   for (const part of String(cookieHeader).split(';')) {
     const idx = part.indexOf('=');
     if (idx === -1) continue;
-    out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+    const rawVal = part.slice(idx + 1).trim();
+    try {
+      out[part.slice(0, idx).trim()] = decodeURIComponent(rawVal);
+    } catch {
+      out[part.slice(0, idx).trim()] = rawVal;
+    }
   }
   return out;
 }

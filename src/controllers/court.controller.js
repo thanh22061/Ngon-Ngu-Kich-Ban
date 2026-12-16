@@ -1,6 +1,13 @@
 const prisma = require('../config/db');
 const ApiError = require('../utils/apiError');
 const ApiResponse = require('../utils/apiResponse');
+
+// Bảo toàn giá trị 0 (Chủ nhật) thay vì coi 0 là falsy -> null
+function parseDayOfWeek(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const parsed = parseInt(value, 10);
+  return Number.isNaN(parsed) ? null : parsed;
+}
 const { buildUploadUrl } = require('../middleware/upload.middleware');
 const policy = require('../../shared/paymentPolicy');
 
@@ -103,7 +110,7 @@ async function create(req, res, next) {
                   endTime: rule.endTime,
                   price: Number(rule.price),
                   isPeak: Boolean(rule.isPeak),
-                  dayOfWeek: rule.dayOfWeek ? parseInt(rule.dayOfWeek) : null,
+                  dayOfWeek: parseDayOfWeek(rule.dayOfWeek),
                 })),
               },
             }
@@ -229,7 +236,7 @@ async function addPriceRule(req, res, next) {
         endTime,
         price: Number(price),
         isPeak: Boolean(isPeak),
-        dayOfWeek: dayOfWeek ? parseInt(dayOfWeek) : null,
+        dayOfWeek: parseDayOfWeek(dayOfWeek),
       },
     });
 
@@ -265,7 +272,7 @@ async function updatePriceRule(req, res, next) {
         ...(endTime !== undefined && { endTime }),
         ...(price !== undefined && { price: Number(price) }),
         ...(isPeak !== undefined && { isPeak: Boolean(isPeak) }),
-        ...(dayOfWeek !== undefined && { dayOfWeek: dayOfWeek ? parseInt(dayOfWeek) : null }),
+        ...(dayOfWeek !== undefined && { dayOfWeek: parseDayOfWeek(dayOfWeek) }),
       },
     });
 

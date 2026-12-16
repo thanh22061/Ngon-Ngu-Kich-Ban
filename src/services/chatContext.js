@@ -26,6 +26,39 @@ function safeParseAmenities(raw) {
   return [];
 }
 
+function isActiveVenue(venue) {
+  return Boolean(venue) && (!venue.status || venue.status === 'APPROVED' || venue.status === 'ACTIVE');
+}
+
+function extractVenueAmenities(venue) {
+  if (!venue) return [];
+  const fromFacilities = Array.isArray(venue.venueFacilities)
+    ? venue.venueFacilities.map((vf) => vf?.facility?.name).filter(Boolean)
+    : [];
+  const fromField = safeParseAmenities(venue.amenities);
+  return [...new Set([...fromFacilities, ...fromField])];
+}
+
+function formatCouponSummary(coupon) {
+  if (coupon.discountPercent != null && Number(coupon.discountPercent) > 0) {
+    return `${coupon.code} (${coupon.discountPercent}%)`;
+  }
+  if (coupon.discountAmount != null && Number(coupon.discountAmount) > 0) {
+    return `${coupon.code} (${coupon.discountAmount}đ)`;
+  }
+  if (coupon.discountType === pricing.COUPON_DISCOUNT_TYPES.PERCENT && coupon.discountValue != null) {
+    return `${coupon.code} (${coupon.discountValue}%)`;
+  }
+  if (coupon.discountValue != null) {
+    return `${coupon.code} (${coupon.discountValue}đ)`;
+  }
+  return coupon.code;
+}
+
+function buildRefundPolicyText() {
+  return `Hoàn 100% số tiền đã thanh toán nếu hủy trước giờ chơi ít nhất ${paymentPolicy.REFUND_MIN_HOURS} giờ; hủy muộn hơn không hoàn tiền.`;
+}
+
 function createChatContext(options = {}) {
   const db = options.db || prisma;
   const ttlMs = Number(options.ttlMinutes ?? process.env.CHAT_CATALOG_TTL_MIN ?? 15) * 60 * 1000;
@@ -42,32 +75,35 @@ function createChatContext(options = {}) {
 
     const [sports, allVenues, coupons] = await Promise.all([
       db.sport.findMany({}),
-      db.venue.findMany({}).catch(() => []),
+      db.venue.findMany({ include: { venueFacilities: true } }).catch(() => []),
       db.coupon.findMany({ where: { isActive: true } }).catch(() => []),
     ]);
-    const venues = (allVenues || []).filter(
-      (v) => !v.status || v.status === 'APPROVED' || v.status === 'ACTIVE'
-    );
+    const venues = (allVenues || []).filter(isActiveVenue);
 
     const sportNames = (sports || []).map((s) => s.name).filter(Boolean);
     const districts = [...new Set((venues || []).map((v) => v.district).filter(Boolean))];
     const amenitySet = new Set();
     for (const v of venues || []) {
-      for (const a of safeParseAmenities(v.amenities)) {
+      for (const a of extractVenueAmenities(v)) {
         amenitySet.add(a);
       }
     }
 
     const nowDate = new Date();
     const activeCoupons = (coupons || [])
-      .filter((c) => c && c.isActive !== false && (!c.endDate || new Date(c.endDate) >= nowDate))
+      .filter((c) => {
+        if (!c || c.isActive === false) return false;
+        const expiry = c.validUntil || c.endDate;
+        return !expiry || new Date(expiry) >= nowDate;
+      })
       .slice(0, 10)
-      .map((c) => `${c.code} (${c.discountType === pricing.COUPON_DISCOUNT_TYPES.PERCENT ? `${c.discountValue}%` : `${c.discountValue}đ`})`);
+      .map(formatCouponSummary);
 
     const policySummary = {
       holdMinutes: paymentPolicy.HOLD_MINUTES,
-      paymentMethods: Object.values(paymentPolicy.PAYMENT_METHODS || {}),
-      refundPolicy: paymentPolicy.REFUND_TIERS || paymentPolicy.REFUND_POLICY || 'Theo quy định hoàn tiền của SportZone',
+      refundMinHours: paymentPolicy.REFUND_MIN_HOURS,
+      paymentMethods: Object.values(paymentPolicy.PAYMENT_METHOD || {}),
+      refundPolicy: buildRefundPolicyText(),
     };
 
     const baseCatalog = {
@@ -115,4 +151,7 @@ function createChatContext(options = {}) {
 
 module.exports = {
   createChatContext,
+  isActiveVenue,
+  extractVenueAmenities,
+  buildRefundPolicyText,
 };

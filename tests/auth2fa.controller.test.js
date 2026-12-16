@@ -399,7 +399,7 @@ test('enable returns 8 backupCodes once; disable requires password + valid OTP o
       id: 15,
       roleId: 1,
       fullName: 'Toggle User',
-      email: 'toggle@example.com',
+      email: 'toggle@gmail.com',
       phone: '0981111116',
       password: 'password123',
       status: 'ACTIVE',

@@ -24,6 +24,13 @@
     REFUNDED: 'REFUNDED',
   });
 
+  // Các trạng thái giao dịch đã ghi nhận thu tiền thành công
+  const COLLECTED_PAYMENT_STATUSES = Object.freeze([
+    PAYMENT_STATUS.PAID,
+    PAYMENT_STATUS.REFUND_PENDING,
+    PAYMENT_STATUS.REFUNDED,
+  ]);
+
   const PAYMENT_METHOD = Object.freeze({
     VNPAY: 'VNPAY',
     VIETQR: 'VIETQR',
@@ -195,6 +202,7 @@
   return {
     BOOKING_STATUS,
     PAYMENT_STATUS,
+    COLLECTED_PAYMENT_STATUSES,
     PAYMENT_METHOD,
     DEFAULT_HOLD_MINUTES,
     HOLD_MINUTES,

@@ -117,14 +117,7 @@ async function getQuote(input, deps) {
   };
 }
 
-async function cleanupBooking(ctx, bookingId, paymentId) {
-  try {
-    if (paymentId) {
-      await ctx.prisma.payment.delete({ where: { id: paymentId } });
-    }
-  } catch (error) {
-    console.warn('[booking] không xóa được payment tạm:', error.message);
-  }
+async function cleanupBooking(ctx, bookingId) {
   try {
     await ctx.prisma.bookingSlot.deleteMany({ where: { bookingId } });
   } catch (error) {
@@ -305,6 +298,7 @@ async function cancelBooking(bookingId, actor, reason, deps) {
     booking,
     refundAmount: refund.refundAmount,
     refundable: refund.eligible,
+    refundReason: refund.reason,
   });
   await ctx.notifyAdmins('BOOKING_CANCELLED_ADMIN', { booking });
 

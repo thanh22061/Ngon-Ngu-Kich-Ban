@@ -12,7 +12,11 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:push": "prisma db push",
     "prisma:studio": "prisma studio",
-    "seed": "node src/prisma/seed.js"
+    "seed": "node src/prisma/seed.js",
+    "db:up": "docker compose up -d --wait",
+    "db:down": "docker compose down",
+    "start:db": "node scripts/start-with-db.js",
+    "dev:db": "node scripts/start-with-db.js --dev"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

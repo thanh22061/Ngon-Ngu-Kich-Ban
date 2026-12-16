@@ -70,7 +70,7 @@ async function markPaid(paymentId, info, deps) {
   if (!payment) throw ApiError.notFound('Không tìm thấy giao dịch thanh toán');
 
   if (!changed) {
-    if ([policy.PAYMENT_STATUS.PAID, policy.PAYMENT_STATUS.REFUND_PENDING, policy.PAYMENT_STATUS.REFUNDED].includes(payment.status)) {
+    if (policy.COLLECTED_PAYMENT_STATUSES.includes(payment.status)) {
       return { changed: false, status: payment.status, payment };
     }
     throw ApiError.conflict('Giao dịch đã ở trạng thái không thể xác nhận thanh toán');
@@ -186,11 +186,7 @@ async function createVnpayUrl(bookingId, actor, deps) {
 
   const payment = booking.payment || (await paymentPage(booking.id, ctx));
   if (!payment) throw ApiError.notFound('Không tìm thấy giao dịch thanh toán của đơn');
-  if (
-    [policy.PAYMENT_STATUS.PAID, policy.PAYMENT_STATUS.REFUND_PENDING, policy.PAYMENT_STATUS.REFUNDED].includes(
-      payment.status
-    )
-  ) {
+  if (policy.COLLECTED_PAYMENT_STATUSES.includes(payment.status)) {
     throw ApiError.conflict('Đơn đặt sân này đã được thanh toán');
   }
 

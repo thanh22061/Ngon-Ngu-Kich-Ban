@@ -3,6 +3,7 @@ const ApiError = require('../utils/apiError');
 const ApiResponse = require('../utils/apiResponse');
 const { isAdmin } = require('../config/roles');
 const policy = require('../../shared/paymentPolicy');
+const notificationService = require('../services/notificationService');
 
 /**
  * Hàm tính lại điểm trung bình (ratingAvg) và tổng số đánh giá (reviewCount) của Venue
@@ -138,14 +139,12 @@ async function create(req, res, next) {
       await recalculateVenueRating(tx, booking.court.venueId);
 
       // Thông báo xác nhận cho khách (ADMIN có thể xem trong danh sách đánh giá)
-      await tx.notification.create({
-        data: {
-          userId: booking.userId,
-          title: 'Cảm ơn bạn đã đánh giá',
-          message: `Bạn đã gửi đánh giá ${parsedRating} sao cho ${booking.court.name}.`,
-          type: 'SYSTEM',
-        },
-      });
+      await notificationService.notify(
+        booking.userId,
+        'REVIEW_SUBMITTED',
+        { rating: parsedRating, courtName: booking.court.name },
+        { prisma: tx }
+      );
 
       return created;
     });

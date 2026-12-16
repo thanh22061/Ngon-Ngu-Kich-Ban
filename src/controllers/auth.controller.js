@@ -3,9 +3,10 @@ const prisma = require('../config/db');
 const ApiError = require('../utils/apiError');
 const ApiResponse = require('../utils/apiResponse');
 const passwordVault = require('../utils/passwordVault');
-const { ROLES } = require('../config/roles');
+const { ROLES, isAdmin } = require('../config/roles');
 const twoFactor = require('../utils/twoFactor');
 const mailer = require('../utils/mailer');
+const emailVerifier = require('../utils/emailVerifier');
 const googleAuth = require('../utils/googleAuth');
 const { buildUploadUrl } = require('../middleware/upload.middleware');
 const { isUserBlocked, validateFullName, validatePhone } = require('../validators/auth.validator');
@@ -145,11 +146,30 @@ async function issueAndSendOtp(user, purpose, { enforceCooldown = false } = {}) 
     purpose,
   };
 
-  // Khi dùng SMTP thật, gửi email bất đồng bộ nền để không chặn HTTP response
+  // Khi dùng SMTP thật: với ENABLE_2FA chờ xác nhận gửi để bắt lỗi địa chỉ email không tồn tại;
+  // các luồng khác gửi nền để không chặn HTTP response.
   if (mailer.isSmtpConfigured()) {
-    mailer.sendOtpEmail(mailPayload).catch((err) => {
-      console.error('[2FA SMTP ERROR]', err.message);
-    });
+    if (purpose === 'ENABLE_2FA') {
+      try {
+        await mailer.sendOtpEmail(mailPayload);
+      } catch (err) {
+        console.error('[2FA SMTP ERROR]', err.message);
+        const isInvalidRecipient =
+          err &&
+          (err.responseCode === 550 ||
+            err.responseCode === 551 ||
+            err.responseCode === 553 ||
+            (Array.isArray(err.rejected) && err.rejected.length > 0));
+        if (isInvalidRecipient) {
+          throw ApiError.badRequest('Email không chính xác');
+        }
+        throw ApiError.badRequest('Không thể gửi email xác thực tới địa chỉ này, vui lòng kiểm tra lại email');
+      }
+    } else {
+      mailer.sendOtpEmail(mailPayload).catch((err) => {
+        console.error('[2FA SMTP ERROR]', err.message);
+      });
+    }
     return {
       emailMasked: twoFactor.maskEmail(user.email),
       deliveryMode: 'SMTP',
@@ -163,6 +183,21 @@ async function issueAndSendOtp(user, purpose, { enforceCooldown = false } = {}) 
     deliveryMode: mailRes.deliveryMode,
     ...(mailRes.devOtp ? { devOtp: mailRes.devOtp } : {}),
   };
+}
+
+/**
+ * Xác định tài khoản có bắt buộc xác thực OTP khi đăng nhập hay không:
+ * - Đã bật 2FA (twoFactorEnabled = true)
+ * - Hoặc là tài khoản ADMIN sử dụng email thật (có thể nhận thư)
+ */
+async function requiresLoginOtp(user) {
+  if (!user) return false;
+  if (user.twoFactorEnabled) return true;
+  if (isAdmin(user)) {
+    const check = await emailVerifier.verifyRealEmail(user.email);
+    return check.valid;
+  }
+  return false;
 }
 
 /**
@@ -251,21 +286,23 @@ async function register(req, res, next) {
       return next(ApiError.badRequest('Chưa khởi tạo vai trò CUSTOMER'));
     }
 
+    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedPhone = phone.trim();
+
     const existing = await prisma.user.findFirst({
-      where: { OR: [{ email }, { phone }] },
+      where: { OR: [{ email: normalizedEmail }, { phone: normalizedPhone }] },
     });
     if (existing) {
       return next(ApiError.conflict('Email hoặc số điện thoại đã được sử dụng'));
     }
 
-    const normalizedEmail = email.trim().toLowerCase();
     const storedPassword = passwordVault.formatPasswordForStorage(normalizedEmail, password);
 
     const user = await prisma.user.create({
       data: {
         fullName: fullName.trim(),
         email: normalizedEmail,
-        phone: phone.trim(),
+        phone: normalizedPhone,
         password: storedPassword,
         roleId: roleRecord.id,
         status: 'ACTIVE',
@@ -324,7 +361,7 @@ async function login(req, res, next) {
       return next(ApiError.unauthorized('Tài khoản đã bị khóa hoặc chưa kích hoạt'));
     }
 
-    if (user.twoFactorEnabled) {
+    if (await requiresLoginOtp(user)) {
       return await respondWithTwoFactorChallenge(res, user);
     }
 
@@ -623,7 +660,7 @@ async function googleLogin(req, res, next) {
       }
     }
 
-    if (user.twoFactorEnabled) {
+    if (await requiresLoginOtp(user)) {
       return await respondWithTwoFactorChallenge(res, user);
     }
 
@@ -717,6 +754,8 @@ async function requestEnableTwoFactor(req, res, next) {
     if (user.twoFactorEnabled) {
       return next(ApiError.badRequest('Xác thực 2 lớp (2FA) đã được bật trên tài khoản này'));
     }
+
+    await emailVerifier.assertRealEmail(user.email);
 
     const challenge = await issueAndSendOtp(user, 'ENABLE_2FA', { enforceCooldown: true });
 

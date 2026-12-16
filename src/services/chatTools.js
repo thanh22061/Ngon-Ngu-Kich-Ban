@@ -1,7 +1,9 @@
 const prisma = require('../config/db');
-const { isAdmin } = require('../../shared/roles');
+const { isAdmin } = require('../config/roles');
 const paymentPolicy = require('../../shared/paymentPolicy');
+const pricing = require('../../shared/pricing');
 const bookingService = require('./bookingService');
+const { isActiveVenue, extractVenueAmenities, buildRefundPolicyText } = require('./chatContext');
 
 const MAX_RESULTS = 10;
 
@@ -115,10 +117,8 @@ function createChatTools(deps = {}) {
 
   async function executeTool(name, args = {}, { user } = {}) {
     if (name === 'searchVenues') {
-      const allVenues = await db.venue.findMany({});
-      const venues = (allVenues || []).filter(
-        (v) => !v.status || v.status === 'APPROVED' || v.status === 'ACTIVE'
-      );
+      const allVenues = await db.venue.findMany({ include: { venueFacilities: true } });
+      const venues = (allVenues || []).filter(isActiveVenue);
       const sports =
         db.sport && typeof db.sport.findMany === 'function'
           ? await db.sport.findMany({}).catch(() => [])
@@ -133,8 +133,9 @@ function createChatTools(deps = {}) {
       const filtered = venues.filter((v) => {
         const sp = sportMap.get(Number(v.sportId));
         const sportText = `${v.sportName || ''} ${sp?.name || ''} ${sp?.slug || ''}`.toLowerCase();
+        const amenitiesText = extractVenueAmenities(v).join(' ').toLowerCase();
         if (districtQ && !String(v.district || '').toLowerCase().includes(districtQ)) return false;
-        if (amenityQ && !String(v.amenities || '').toLowerCase().includes(amenityQ)) return false;
+        if (amenityQ && !amenitiesText.includes(amenityQ)) return false;
         if (sportQ && !String(v.name || '').toLowerCase().includes(sportQ) && !sportText.includes(sportQ)) {
           return false;
         }
@@ -166,12 +167,16 @@ function createChatTools(deps = {}) {
 
     if (name === 'getVenueDetail') {
       const where = args.venueId ? { id: Number(args.venueId) } : { slug: String(args.slug || '') };
-      const venue = await db.venue.findUnique({ where, include: { courts: true } });
+      const venue = await db.venue.findUnique({
+        where,
+        include: { courts: { include: { priceRules: true } } },
+      });
       if (!venue) return { error: 'NOT_FOUND' };
       return {
         id: venue.id,
         name: venue.name,
         slug: venue.slug,
+        sportId: venue.sportId,
         district: venue.district,
         address: venue.address,
         openTime: venue.openTime,
@@ -179,8 +184,9 @@ function createChatTools(deps = {}) {
         courts: (venue.courts || []).slice(0, MAX_RESULTS).map((c) => ({
           id: c.id,
           name: c.name,
-          sportId: c.sportId,
-          pricePerHour: c.pricePerHour,
+          sportId: venue.sportId,
+          pricePerHour:
+            c.pricePerHour ?? (Array.isArray(c.priceRules) ? pricing.getMinHourlyPrice(c.priceRules) : null),
         })),
         link: `/#venue/${venue.slug || venue.id}`,
       };
@@ -188,15 +194,25 @@ function createChatTools(deps = {}) {
 
     if (name === 'checkAvailability') {
       if (!args.date) return { error: 'INVALID_DATE' };
+      const parsedDate = new Date(args.date);
+      if (Number.isNaN(parsedDate.getTime())) return { error: 'INVALID_DATE' };
+
+      let allowedCourtIds = null;
+      if (!args.courtId && args.venueId && db.court && typeof db.court.findMany === 'function') {
+        const venueCourts = await db.court.findMany({ where: { venueId: Number(args.venueId) } }).catch(() => []);
+        allowedCourtIds = new Set((venueCourts || []).map((c) => Number(c.id)));
+      }
+
       const bookings = await db.booking.findMany({
         where: {
-          bookingDate: new Date(args.date),
+          bookingDate: parsedDate,
           ...(args.courtId ? { courtId: Number(args.courtId) } : {}),
         },
       });
-      const active = (bookings || []).filter((b) =>
-        [paymentPolicy.BOOKING_STATUS.PENDING, paymentPolicy.BOOKING_STATUS.CONFIRMED].includes(b.status)
-      );
+      const active = (bookings || []).filter((b) => {
+        if (allowedCourtIds && !allowedCourtIds.has(Number(b.courtId))) return false;
+        return [paymentPolicy.BOOKING_STATUS.PENDING, paymentPolicy.BOOKING_STATUS.CONFIRMED].includes(b.status);
+      });
       return {
         date: args.date,
         bookedSlots: active.slice(0, 20).map((b) => ({
@@ -221,9 +237,10 @@ function createChatTools(deps = {}) {
     if (name === 'getPolicies') {
       return {
         holdMinutes: paymentPolicy.HOLD_MINUTES,
+        refundMinHours: paymentPolicy.REFUND_MIN_HOURS,
         paymentMethods: paymentPolicy.PAYMENT_METHOD,
         bookingStatuses: paymentPolicy.BOOKING_STATUS,
-        refundTiers: paymentPolicy.REFUND_TIERS || paymentPolicy.REFUND_POLICY,
+        refundPolicy: buildRefundPolicyText(),
       };
     }
 
@@ -234,6 +251,7 @@ function createChatTools(deps = {}) {
       if (args.status) where.status = String(args.status);
       const bookings = await db.booking.findMany({
         where,
+        include: { payment: true },
         orderBy: { createdAt: 'desc' },
         take: limit,
       });
@@ -242,7 +260,7 @@ function createChatTools(deps = {}) {
           id: b.id,
           bookingCode: b.bookingCode,
           status: b.status,
-          paymentStatus: b.paymentStatus,
+          paymentStatus: b.payment?.status || b.paymentStatus || null,
           bookingDate: b.bookingDate,
           startTime: b.startTime,
           endTime: b.endTime,
@@ -253,7 +271,10 @@ function createChatTools(deps = {}) {
 
     if (name === 'getBookingStatus') {
       if (!user || !user.id) return { error: 'FORBIDDEN' };
-      const booking = await db.booking.findUnique({ where: { id: Number(args.bookingId) } });
+      const booking = await db.booking.findUnique({
+        where: { id: Number(args.bookingId) },
+        include: { payment: true },
+      });
       if (!booking || booking.userId !== user.id) {
         return { error: 'NOT_FOUND' };
       }
@@ -261,7 +282,7 @@ function createChatTools(deps = {}) {
         id: booking.id,
         bookingCode: booking.bookingCode,
         status: booking.status,
-        paymentStatus: booking.paymentStatus,
+        paymentStatus: booking.payment?.status || booking.paymentStatus || null,
         bookingDate: booking.bookingDate,
         startTime: booking.startTime,
         endTime: booking.endTime,

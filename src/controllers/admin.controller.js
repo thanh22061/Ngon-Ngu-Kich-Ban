@@ -4,6 +4,7 @@ const ApiError = require('../utils/apiError');
 const ApiResponse = require('../utils/apiResponse');
 const passwordVault = require('../utils/passwordVault');
 const policy = require('../../shared/paymentPolicy');
+const notificationService = require('../services/notificationService');
 
 /**
  * Doanh thu thực = số đã thu - số đã hoàn, tính từ payment.
@@ -12,13 +13,8 @@ const policy = require('../../shared/paymentPolicy');
 function revenueOfBooking(booking) {
   const payment = booking && booking.payment;
   if (!payment) return 0;
-  const paidStatuses = [
-    policy.PAYMENT_STATUS.PAID,
-    policy.PAYMENT_STATUS.REFUND_PENDING,
-    policy.PAYMENT_STATUS.REFUNDED,
-  ];
   const paid = Number(
-    payment.paidAmount || (paidStatuses.includes(payment.status) ? payment.amount : 0)
+    payment.paidAmount || (policy.COLLECTED_PAYMENT_STATUSES.includes(payment.status) ? payment.amount : 0)
   );
   return paid - Number(payment.refundAmount || 0);
 }
@@ -251,14 +247,12 @@ async function updateVenueStatus(req, res, next) {
         data: { status },
       });
 
-      await tx.notification.create({
-        data: {
-          userId: venue.ownerId,
-          title: 'Cập nhật trạng thái kiểm duyệt cụm sân',
-          message: `Cụm sân "${venue.name}" của bạn đã được chuyển sang trạng thái: ${status}.`,
-          type: 'SYSTEM',
-        },
-      });
+      await notificationService.notify(
+        venue.ownerId,
+        'VENUE_STATUS_UPDATED',
+        { venueName: venue.name, status },
+        { prisma: tx }
+      );
 
       return v;
     });

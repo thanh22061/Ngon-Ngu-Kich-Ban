@@ -9,26 +9,98 @@ const { runMigrations } = require('./migrations');
 const SQLCMD_PATHS = [
   'C:\\Program Files\\Microsoft SQL Server\\Client SDK\\ODBC\\180\\Tools\\Binn\\SQLCMD.EXE',
   'C:\\Program Files\\Microsoft SQL Server\\Client SDK\\ODBC\\170\\Tools\\Binn\\SQLCMD.EXE',
+  '/opt/mssql-tools18/bin/sqlcmd',
+  '/opt/mssql-tools/bin/sqlcmd',
   'sqlcmd',
 ];
 
 const SQLCMD_BIN = SQLCMD_PATHS.find((p) => p === 'sqlcmd' || fs.existsSync(p)) || 'sqlcmd';
 const SQL_SERVER = process.env.SQL_SERVER_INSTANCE || '.\\SQLEXPRESS';
 const SQL_DB = process.env.SQL_DATABASE_NAME || 'sportzone_db';
+const SQL_USER = process.env.SQL_USER || '';
+const SQL_PASSWORD = process.env.SQL_PASSWORD || '';
+const SQL_DOCKER_CONTAINER = process.env.SQL_DOCKER_CONTAINER || '';
+const DOCKER_SQLCMD_BIN = '/opt/mssql-tools18/bin/sqlcmd';
 
 /**
- * Thực thi câu lệnh T-SQL trực tiếp trên Microsoft SQL Server (.\SQLEXPRESS)
+ * Dựng lệnh và tham số gọi sqlcmd cho cả 3 chế độ:
+ * - Windows Trusted Connection (-E)
+ * - SQL Auth (-U / -P)
+ * - Docker container (docker exec -i <container> /opt/mssql-tools18/bin/sqlcmd)
+ */
+function buildSqlcmdInvocation(options = {}) {
+  const {
+    sqlServer = SQL_SERVER,
+    sqlDb = SQL_DB,
+    sqlUser = SQL_USER,
+    sqlPassword = SQL_PASSWORD,
+    dockerContainer = SQL_DOCKER_CONTAINER,
+    sqlcmdBin = SQLCMD_BIN,
+    inputFile = null,
+    useDb = true,
+  } = options;
+
+  const authArgs = sqlUser ? ['-U', sqlUser, '-P', sqlPassword] : ['-E'];
+  const dbArgs = useDb && sqlDb ? ['-d', sqlDb] : [];
+
+  if (dockerContainer) {
+    const serverInContainer =
+      !sqlServer || sqlServer === '.\\SQLEXPRESS' || sqlServer.startsWith('localhost') || sqlServer.startsWith('127.0.0.1')
+        ? 'localhost,1433'
+        : sqlServer;
+    return {
+      command: 'docker',
+      args: [
+        'exec',
+        '-i',
+        dockerContainer,
+        DOCKER_SQLCMD_BIN,
+        '-S',
+        serverInContainer,
+        ...dbArgs,
+        ...authArgs,
+        '-C',
+        '-f',
+        '65001',
+        '-y',
+        '0',
+      ],
+      viaStdin: true,
+    };
+  }
+
+  const args = ['-S', sqlServer, ...dbArgs, ...authArgs, '-C', '-f', '65001', '-y', '0'];
+  if (inputFile) args.push('-i', inputFile);
+  return {
+    command: sqlcmdBin,
+    args,
+    viaStdin: !inputFile,
+  };
+}
+
+/**
+ * Thực thi câu lệnh T-SQL trực tiếp trên Microsoft SQL Server
  */
 function runTSQL(sqlQuery) {
+  if (SQL_DOCKER_CONTAINER) {
+    const inv = buildSqlcmdInvocation({ useDb: true });
+    const out = execFileSync(inv.command, inv.args, {
+      encoding: 'utf8',
+      input: String(sqlQuery || '').replace(/^\uFEFF/, ''),
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    return out.trim();
+  }
+
   const tmpFile = path.join(os.tmpdir(), `sz_query_${Date.now()}_${Math.random().toString(36).slice(2)}.sql`);
   try {
-    // Ghi file với UTF-8 BOM để SQL Server hiểu đúng chuỗi Unicode N'...'
+    // Ghi file với UTF-8 BOM để SQLCMD.EXE trên Windows hiểu đúng chuỗi Unicode N'...'
     fs.writeFileSync(tmpFile, '\uFEFF' + sqlQuery, { encoding: 'utf8' });
-    const out = execFileSync(
-      SQLCMD_BIN,
-      ['-S', SQL_SERVER, '-d', SQL_DB, '-E', '-C', '-f', '65001', '-y', '0', '-i', tmpFile],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
-    );
+    const inv = buildSqlcmdInvocation({ inputFile: tmpFile, useDb: true });
+    const out = execFileSync(inv.command, inv.args, {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
     return out.trim();
   } finally {
     if (fs.existsSync(tmpFile)) {
@@ -37,6 +109,24 @@ function runTSQL(sqlQuery) {
       } catch (_) {}
     }
   }
+}
+
+/**
+ * Chạy một file .sql (ví dụ file seed tạo DB + bảng) theo đúng cấu hình sqlcmd/Docker hiện tại.
+ */
+function runSqlFile(filePath, { useDb = false } = {}) {
+  if (SQL_DOCKER_CONTAINER) {
+    const content = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
+    const inv = buildSqlcmdInvocation({ useDb });
+    execFileSync(inv.command, inv.args, {
+      input: content,
+      stdio: ['pipe', 'inherit', 'inherit'],
+    });
+    return;
+  }
+
+  const inv = buildSqlcmdInvocation({ inputFile: filePath, useDb });
+  execFileSync(inv.command, inv.args, { stdio: 'inherit' });
 }
 
 function sqlLiteral(val) {
@@ -226,8 +316,10 @@ const COLUMN_MAPS = {
 const UTC_TIMESTAMP_FIELDS = new Set([
   'twoFactorOtpExpires',
   'twoFactorOtpSentAt',
+  'startAt',
   'holdExpiresAt',
-  'paidAt',
+  'confirmedAt',
+  'paymentTime',
   'refundedAt',
   'cancelledAt',
   'processedAt',
@@ -494,7 +586,13 @@ class SqlServerBridge {
           res.sport = (this.tables.sports || []).find((s) => s.id === res.sportId) || null;
         }
         if (include.owner) {
-          res.owner = (this.tables.users || []).find((u) => u.id === res.ownerId) || null;
+          const owner = (this.tables.users || []).find((u) => u.id === res.ownerId) || null;
+          res.owner = this.populateDoc(
+            owner,
+            include.owner && typeof include.owner === 'object' ? include.owner.include : null,
+            include.owner && typeof include.owner === 'object' ? include.owner.select : null,
+            'users'
+          );
         }
         if (include.courts) {
           let courts = (this.tables.courts || []).filter((c) => c.venueId === res.id);
@@ -527,7 +625,13 @@ class SqlServerBridge {
           res.images = (this.tables.court_images || []).filter((img) => img.courtId === res.id);
         }
         if (include.venue) {
-          res.venue = (this.tables.venues || []).find((v) => v.id === res.venueId) || null;
+          const venue = (this.tables.venues || []).find((v) => v.id === res.venueId) || null;
+          res.venue = this.populateDoc(
+            venue,
+            include.venue && typeof include.venue === 'object' ? include.venue.include : null,
+            include.venue && typeof include.venue === 'object' ? include.venue.select : null,
+            'venues'
+          );
         }
         if (include.bookings) {
           let bks = (this.tables.bookings || []).filter((b) => b.courtId === res.id);
@@ -557,7 +661,12 @@ class SqlServerBridge {
       if (colName === 'bookings') {
         if (include.court) {
           const court = (this.tables.courts || []).find((c) => c.id === res.courtId) || null;
-          res.court = this.populateDoc(court, include.court.include, null, 'courts');
+          res.court = this.populateDoc(
+            court,
+            include.court && typeof include.court === 'object' ? include.court.include : null,
+            include.court && typeof include.court === 'object' ? include.court.select : null,
+            'courts'
+          );
         }
         if (include.payment) {
           res.payment = (this.tables.payments || []).find((p) => p.bookingId === res.id) || null;
@@ -572,7 +681,13 @@ class SqlServerBridge {
           res.coupon = (this.tables.coupons || []).find((cp) => cp.id === res.couponId) || null;
         }
         if (include.user) {
-          res.user = (this.tables.users || []).find((u) => u.id === res.userId) || null;
+          const user = (this.tables.users || []).find((u) => u.id === res.userId) || null;
+          res.user = this.populateDoc(
+            user,
+            include.user && typeof include.user === 'object' ? include.user.include : null,
+            include.user && typeof include.user === 'object' ? include.user.select : null,
+            'users'
+          );
         }
       }
 
@@ -582,19 +697,43 @@ class SqlServerBridge {
 
       if (colName === 'reviews') {
         if (include.user) {
-          res.user = (this.tables.users || []).find((u) => u.id === res.userId) || null;
+          const user = (this.tables.users || []).find((u) => u.id === res.userId) || null;
+          res.user = this.populateDoc(
+            user,
+            include.user && typeof include.user === 'object' ? include.user.include : null,
+            include.user && typeof include.user === 'object' ? include.user.select : null,
+            'users'
+          );
         }
         if (include.court) {
           const court = (this.tables.courts || []).find((c) => c.id === res.courtId) || null;
-          res.court = this.populateDoc(court, include.court.include, null, 'courts');
+          res.court = this.populateDoc(
+            court,
+            include.court && typeof include.court === 'object' ? include.court.include : null,
+            include.court && typeof include.court === 'object' ? include.court.select : null,
+            'courts'
+          );
         }
       }
     }
 
-    if (select) {
+    if (select && typeof select === 'object') {
       if (colName === 'users' && select.role) {
-        res.role = (this.tables.roles || []).find((r) => r.id === res.roleId) || null;
+        const role = (this.tables.roles || []).find((r) => r.id === res.roleId) || null;
+        res.role = this.populateDoc(
+          role,
+          null,
+          typeof select.role === 'object' ? select.role.select : null,
+          'roles'
+        );
       }
+      const picked = {};
+      for (const [key, spec] of Object.entries(select)) {
+        if (spec && Object.prototype.hasOwnProperty.call(res, key)) {
+          picked[key] = res[key];
+        }
+      }
+      return picked;
     }
 
     return res;
@@ -612,10 +751,12 @@ class SqlServerBridge {
 
         if (args.orderBy) {
           const orders = Array.isArray(args.orderBy) ? args.orderBy : [args.orderBy];
-          const [field, dir] = Object.entries(orders[0])[0];
+          const criteria = orders.flatMap((o) => Object.entries(o));
           items.sort((a, b) => {
-            if (a[field] < b[field]) return dir === 'desc' ? 1 : -1;
-            if (a[field] > b[field]) return dir === 'desc' ? -1 : 1;
+            for (const [field, dir] of criteria) {
+              if (a[field] < b[field]) return dir === 'desc' ? 1 : -1;
+              if (a[field] > b[field]) return dir === 'desc' ? -1 : 1;
+            }
             return 0;
           });
         }
@@ -831,6 +972,8 @@ const sqlServerDb = new SqlServerBridge();
 
 // Cho phép các helper/service dùng chung cơ chế chạy T-SQL và ánh xạ cột.
 sqlServerDb.executeRaw = runTSQL;
+sqlServerDb.runSqlFile = runSqlFile;
+sqlServerDb.buildSqlcmdInvocation = buildSqlcmdInvocation;
 sqlServerDb.sqlLiteral = sqlLiteral;
 sqlServerDb.COLUMN_MAPS = COLUMN_MAPS;
 sqlServerDb.rowToCamel = rowToCamel;

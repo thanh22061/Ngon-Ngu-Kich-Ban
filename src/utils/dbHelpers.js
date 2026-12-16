@@ -70,7 +70,11 @@ function updateWhereStatus(table, id, expectedStatuses, data, deps) {
     SELECT @@ROWCOUNT AS affected;
   `;
   const output = helpers.executeRaw(sql);
-  return parseAffected(output);
+  const affected = parseAffected(output);
+  if (affected > 0 && typeof helpers.sync === 'function') {
+    helpers.sync(true);
+  }
+  return affected;
 }
 
 function insertRows(table, rows, deps) {
@@ -139,7 +143,7 @@ function updateCouponUsage(couponId, delta, now, deps) {
     SET [used_count] = [used_count] + 1
     WHERE [id] = ${numericId}
       AND [is_active] = 1
-      AND [used_count] < [usage_limit]
+      AND ([usage_limit] IS NULL OR [used_count] < [usage_limit])
       AND [valid_from] <= ${nowLiteral}
       AND [valid_until] >= ${nowLiteral};
     SELECT @@ROWCOUNT AS affected;
@@ -152,7 +156,11 @@ function updateCouponUsage(couponId, delta, now, deps) {
     SELECT @@ROWCOUNT AS affected;
   `;
 
-  return parseAffected(helpers.executeRaw(sql));
+  const affected = parseAffected(helpers.executeRaw(sql));
+  if (affected > 0 && typeof helpers.sync === 'function') {
+    helpers.sync(true);
+  }
+  return affected;
 }
 
 module.exports = {
