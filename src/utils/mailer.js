@@ -77,7 +77,7 @@ async function sendOtpEmail({ to, fullName, otp, purpose = 'LOGIN' }, deps = {})
 
   const transporter = getPooledTransporter(smtpConfig, createTransport);
 
-  await transporter.sendMail({
+  const info = await transporter.sendMail({
     from: smtpConfig.from || smtpConfig.user,
     to,
     subject: `[SportZone] Mã xác thực OTP: ${otp}`,
@@ -95,7 +95,16 @@ async function sendOtpEmail({ to, fullName, otp, purpose = 'LOGIN' }, deps = {})
     `,
   });
 
-  return { deliveryMode: 'SMTP' };
+  if (info && Array.isArray(info.rejected) && info.rejected.length > 0) {
+    const err = new Error(`Máy chủ SMTP từ chối địa chỉ nhận: ${info.rejected.join(', ')}`);
+    err.rejected = info.rejected;
+    throw err;
+  }
+
+  const messageId = (info && info.messageId) || null;
+  console.info(`[2FA SMTP SENT] purpose=${purpose} to=${to} messageId=${messageId || 'n/a'}`);
+
+  return { deliveryMode: 'SMTP', messageId };
 }
 
 module.exports = {

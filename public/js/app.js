@@ -5800,7 +5800,11 @@ const app = {
             <div class="font-bold text-amber-800 mb-1">⚡ Chế độ Demo (DEV_PREVIEW)</div>
             <div class="text-amber-700">Mã OTP của bạn là: <strong class="font-mono text-base tracking-widest">${this.escapeHtml(data.devOtp)}</strong></div>
           </div>
-        ` : ''}
+        ` : (!isBackupMode ? `
+          <div class="mb-4 p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600">
+            📩 Nếu chưa thấy trong Hộp thư đến, vui lòng kiểm tra mục <strong>Thư rác (Spam)</strong> hoặc <strong>Thư đã gửi</strong>.
+          </div>
+        ` : '')}
 
         <div id="2fa-login-error" class="hidden mb-3 p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold"></div>
 

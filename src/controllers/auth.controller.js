@@ -146,29 +146,25 @@ async function issueAndSendOtp(user, purpose, { enforceCooldown = false } = {}) 
     purpose,
   };
 
-  // Khi dùng SMTP thật: với ENABLE_2FA chờ xác nhận gửi để bắt lỗi địa chỉ email không tồn tại;
-  // các luồng khác gửi nền để không chặn HTTP response.
+  // Khi dùng SMTP thật: chờ xác nhận gửi cho mọi luồng (LOGIN, ENABLE_2FA, DISABLE_2FA)
+  // để bắt lỗi địa chỉ email không tồn tại hoặc lỗi SMTP thay vì báo gửi thành công giả.
   if (mailer.isSmtpConfigured()) {
-    if (purpose === 'ENABLE_2FA') {
-      try {
-        await mailer.sendOtpEmail(mailPayload);
-      } catch (err) {
-        console.error('[2FA SMTP ERROR]', err.message);
-        const isInvalidRecipient =
-          err &&
-          (err.responseCode === 550 ||
-            err.responseCode === 551 ||
-            err.responseCode === 553 ||
-            (Array.isArray(err.rejected) && err.rejected.length > 0));
-        if (isInvalidRecipient) {
-          throw ApiError.badRequest('Email không chính xác');
-        }
-        throw ApiError.badRequest('Không thể gửi email xác thực tới địa chỉ này, vui lòng kiểm tra lại email');
+    try {
+      await mailer.sendOtpEmail(mailPayload);
+    } catch (err) {
+      console.error('[2FA SMTP ERROR]', err.message);
+      const isInvalidRecipient =
+        err &&
+        (err.responseCode === 550 ||
+          err.responseCode === 551 ||
+          err.responseCode === 553 ||
+          (Array.isArray(err.rejected) && err.rejected.length > 0));
+      if (isInvalidRecipient) {
+        throw ApiError.badRequest('Email không chính xác');
       }
-    } else {
-      mailer.sendOtpEmail(mailPayload).catch((err) => {
-        console.error('[2FA SMTP ERROR]', err.message);
-      });
+      throw ApiError.badRequest(
+        'Không thể gửi email xác thực OTP lúc này, vui lòng kiểm tra lại email hoặc thử lại sau'
+      );
     }
     return {
       emailMasked: twoFactor.maskEmail(user.email),

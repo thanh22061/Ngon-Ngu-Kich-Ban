@@ -605,3 +605,120 @@ test('backup code brute-force locks account for 5 minutes after 5 failed attempt
   });
   assert.equal(sixthEvenValid.err.statusCode, 429);
 });
+
+test('admin with real email sends OTP via SMTP on login even when twoFactorEnabled is false', async () => {
+  const mailerPath = require.resolve('../src/utils/mailer');
+  const origMailerCache = require.cache[mailerPath];
+  const sentPayloads = [];
+  require.cache[mailerPath] = {
+    id: mailerPath,
+    filename: mailerPath,
+    loaded: true,
+    exports: {
+      isSmtpConfigured: () => true,
+      sendOtpEmail: async (payload) => {
+        sentPayloads.push(payload);
+        return { deliveryMode: 'SMTP', messageId: '<admin-otp@gmail.com>' };
+      },
+    },
+  };
+
+  try {
+    const mockDb = createMockDb([
+      {
+        id: 2,
+        roleId: 3,
+        fullName: 'Quản Trị Viên SportZone',
+        email: 'thanh220906@gmail.com',
+        phone: '0901000001',
+        password: 'password123',
+        status: 'ACTIVE',
+        twoFactorEnabled: false,
+      },
+    ]);
+    const { authController } = loadWithMockDb(mockDb);
+
+    const out = await runHandler(authController.login, {
+      body: { email: 'thanh220906@gmail.com', password: 'password123' },
+    });
+    assert.equal(out.err, null);
+    assert.equal(out.res.statusCode, 200);
+    assert.equal(out.res.body.data.requires2FA, true);
+    assert.equal(out.res.body.data.deliveryMode, 'SMTP');
+    assert.equal(out.res.body.data.devOtp, undefined);
+    assert.equal(sentPayloads.length, 1);
+    assert.equal(sentPayloads[0].to, 'thanh220906@gmail.com');
+    assert.equal(sentPayloads[0].purpose, 'LOGIN');
+    assert.match(sentPayloads[0].otp, /^\d{6}$/);
+  } finally {
+    require.cache[mailerPath] = origMailerCache;
+    delete require.cache[require.resolve('../src/controllers/auth.controller')];
+  }
+});
+
+test('admin with internal/fake email and twoFactorEnabled=false logs in without OTP', async () => {
+  const mockDb = createMockDb([
+    {
+      id: 3,
+      roleId: 3,
+      fullName: 'Admin Nội Bộ',
+      email: 'admin@sportzone.vn',
+      phone: '0901000002',
+      password: 'password123',
+      status: 'ACTIVE',
+      twoFactorEnabled: false,
+    },
+  ]);
+  const { authController } = loadWithMockDb(mockDb);
+
+  const out = await runHandler(authController.login, {
+    body: { email: 'admin@sportzone.vn', password: 'password123' },
+  });
+  assert.equal(out.err, null);
+  assert.equal(out.res.statusCode, 200);
+  assert.equal(out.res.body.data.requires2FA, undefined);
+  assert.ok(out.res.body.data.accessToken);
+});
+
+test('login returns 400 when SMTP fails to send OTP instead of silently returning 200', async () => {
+  const mailerPath = require.resolve('../src/utils/mailer');
+  const origMailerCache = require.cache[mailerPath];
+  require.cache[mailerPath] = {
+    id: mailerPath,
+    filename: mailerPath,
+    loaded: true,
+    exports: {
+      isSmtpConfigured: () => true,
+      sendOtpEmail: async () => {
+        const err = new Error('SMTP connection timeout');
+        throw err;
+      },
+    },
+  };
+
+  try {
+    const mockDb = createMockDb([
+      {
+        id: 4,
+        roleId: 3,
+        fullName: 'Admin SMTP Error',
+        email: 'thanh220906@gmail.com',
+        phone: '0901000003',
+        password: 'password123',
+        status: 'ACTIVE',
+        twoFactorEnabled: false,
+      },
+    ]);
+    const { authController } = loadWithMockDb(mockDb);
+
+    const out = await runHandler(authController.login, {
+      body: { email: 'thanh220906@gmail.com', password: 'password123' },
+    });
+    assert.ok(out.err);
+    assert.equal(out.err.statusCode, 400);
+    assert.match(out.err.message, /Không thể gửi email xác thực OTP/);
+  } finally {
+    require.cache[mailerPath] = origMailerCache;
+    delete require.cache[require.resolve('../src/controllers/auth.controller')];
+  }
+});

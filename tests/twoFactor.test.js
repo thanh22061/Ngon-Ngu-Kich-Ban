@@ -141,3 +141,40 @@ test('sendOtpEmail reuses pooled SMTP transporter for identical config', async (
   assert.equal(mailSent, 2);
   assert.equal(capturedConfig.pool, true);
 });
+
+test('sendOtpEmail returns messageId and throws when SMTP rejects recipient', async () => {
+  const smtpConfig = {
+    host: 'smtp.gmail.com',
+    port: 587,
+    secure: false,
+    user: 'thanh220906@gmail.com',
+    pass: 'app-password',
+    from: 'SportZone <thanh220906@gmail.com>',
+  };
+
+  const okResult = await mailer.sendOtpEmail(
+    { to: 'thanh220906@gmail.com', fullName: 'Admin', otp: '654321', purpose: 'LOGIN' },
+    {
+      smtpConfig,
+      createTransport: () => ({
+        sendMail: async () => ({ messageId: '<msg-admin-1@gmail.com>', rejected: [] }),
+      }),
+    }
+  );
+  assert.equal(okResult.deliveryMode, 'SMTP');
+  assert.equal(okResult.messageId, '<msg-admin-1@gmail.com>');
+
+  await assert.rejects(
+    () =>
+      mailer.sendOtpEmail(
+        { to: 'invalid@gmail.com', fullName: 'Invalid', otp: '654321', purpose: 'LOGIN' },
+        {
+          smtpConfig,
+          createTransport: () => ({
+            sendMail: async () => ({ messageId: '<msg-rej@gmail.com>', rejected: ['invalid@gmail.com'] }),
+          }),
+        }
+      ),
+    (err) => Array.isArray(err.rejected) && err.rejected.includes('invalid@gmail.com')
+  );
+});
