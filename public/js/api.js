@@ -10436,7 +10436,7 @@ const api = {
     };
 
     const requiresFallbackLoginOtp = (targetUser) =>
-      Boolean(targetUser && (targetUser.twoFactorEnabled || (isAdmin(targetUser) && isFallbackRealEmail(targetUser.email))));
+      Boolean(targetUser && (targetUser.twoFactorEnabled || isFallbackRealEmail(targetUser.email)));
 
     // 1. AUTH
     if (cleanPath === '/auth/login' && method === 'POST') {
@@ -10470,21 +10470,25 @@ const api = {
     }
 
     if (cleanPath === '/auth/register' && method === 'POST') {
-      const exists = db.users.find((u) => u.email === body.email || u.phone === body.phone);
+      if (!isFallbackRealEmail(body.email)) {
+        throw new Error('Email không chính xác');
+      }
+      const normalizedEmail = String(body.email).trim().toLowerCase();
+      const exists = db.users.find((u) => u.email.toLowerCase() === normalizedEmail || u.phone === body.phone);
       if (exists) throw new Error('Email hoặc số điện thoại đã được sử dụng');
       const newUser = {
         id: Date.now(),
         fullName: body.fullName,
-        email: body.email,
+        email: normalizedEmail,
         phone: body.phone,
         password: body.password,
         role: ROLES.CUSTOMER,
         status: 'ACTIVE',
-        twoFactorEnabled: false,
+        twoFactorEnabled: true,
       };
       db.users.push(newUser);
       saveFallbackDB(db);
-      return buildFallbackSessionResponse(newUser);
+      return buildFallbackTwoFactorResponse(newUser);
     }
 
     if (cleanPath === '/auth/google-config' && method === 'GET') {

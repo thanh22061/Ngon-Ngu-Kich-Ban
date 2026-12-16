@@ -462,13 +462,26 @@ test('enable returns 8 backupCodes once; disable requires password + valid OTP o
   assert.equal(mockDb.users[0].twoFactorBackupCodes, null);
 });
 
-test('register creates user with twoFactorEnabled=false and issues access + refresh tokens', async () => {
+test('register requires real email, enables 2FA and sends OTP challenge', async () => {
   const mockDb = createMockDb([]);
   const { authController } = loadWithMockDb(mockDb);
+
+  const fakeRes = await runHandler(authController.register, {
+    body: {
+      fullName: 'Fake User',
+      email: 'newuser@example.com',
+      phone: '0912345670',
+      password: 'password123',
+    },
+  });
+  assert.ok(fakeRes.err);
+  assert.equal(fakeRes.err.statusCode, 400);
+  assert.equal(fakeRes.err.message, 'Email không chính xác');
+
   const regRes = await runHandler(authController.register, {
     body: {
       fullName: 'New User',
-      email: 'newuser@example.com',
+      email: 'newuser@gmail.com',
       phone: '0912345678',
       password: 'password123',
     },
@@ -476,11 +489,10 @@ test('register creates user with twoFactorEnabled=false and issues access + refr
 
   assert.equal(regRes.err, null);
   assert.equal(regRes.res.statusCode, 201);
-  assert.equal(regRes.res.body.data.user.twoFactorEnabled, false);
-  assert.ok(regRes.res.body.data.accessToken);
-  assert.equal(regRes.res.body.data.token, regRes.res.body.data.accessToken);
-  assert.ok(regRes.res.body.data.refreshToken);
-  assert.ok(mockDb.users[0].refreshTokenHash);
+  assert.equal(regRes.res.body.data.requires2FA, true);
+  assert.ok(regRes.res.body.data.tempToken);
+  assert.match(regRes.res.body.data.devOtp, /^\d{6}$/);
+  assert.equal(mockDb.users[0].twoFactorEnabled, true);
 });
 
 test('refresh rotates refreshToken and logout revokes it', async () => {

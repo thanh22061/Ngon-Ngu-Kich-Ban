@@ -3,7 +3,7 @@ const prisma = require('../config/db');
 const ApiError = require('../utils/apiError');
 const ApiResponse = require('../utils/apiResponse');
 const passwordVault = require('../utils/passwordVault');
-const { ROLES, isAdmin } = require('../config/roles');
+const { ROLES } = require('../config/roles');
 const twoFactor = require('../utils/twoFactor');
 const mailer = require('../utils/mailer');
 const emailVerifier = require('../utils/emailVerifier');
@@ -188,16 +188,13 @@ async function issueAndSendOtp(user, purpose, { enforceCooldown = false } = {}) 
 /**
  * Xác định tài khoản có bắt buộc xác thực OTP khi đăng nhập hay không:
  * - Đã bật 2FA (twoFactorEnabled = true)
- * - Hoặc là tài khoản ADMIN sử dụng email thật (có thể nhận thư)
+ * - Hoặc tài khoản sử dụng email thật (có thể nhận thư)
  */
 async function requiresLoginOtp(user) {
   if (!user) return false;
   if (user.twoFactorEnabled) return true;
-  if (isAdmin(user)) {
-    const check = await emailVerifier.verifyRealEmail(user.email);
-    return check.valid;
-  }
-  return false;
+  const check = await emailVerifier.verifyRealEmail(user.email);
+  return check.valid;
 }
 
 /**
@@ -289,6 +286,8 @@ async function register(req, res, next) {
     const normalizedEmail = email.trim().toLowerCase();
     const normalizedPhone = phone.trim();
 
+    await emailVerifier.assertRealEmail(normalizedEmail);
+
     const existing = await prisma.user.findFirst({
       where: { OR: [{ email: normalizedEmail }, { phone: normalizedPhone }] },
     });
@@ -306,21 +305,12 @@ async function register(req, res, next) {
         password: storedPassword,
         roleId: roleRecord.id,
         status: 'ACTIVE',
-        twoFactorEnabled: false,
+        twoFactorEnabled: true,
       },
       include: { role: true },
     });
 
-    const tokens = await issueSessionTokens(user.id);
-
-    return ApiResponse.created(
-      res,
-      {
-        user: sanitizeUser(user),
-        ...tokens,
-      },
-      'Đăng ký tài khoản thành công'
-    );
+    return await respondWithTwoFactorChallenge(res, user, 201);
   } catch (error) {
     next(error);
   }

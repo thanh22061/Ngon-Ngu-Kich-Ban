@@ -105,7 +105,7 @@ test('full Email OTP 2FA, backup codes, refresh token & disable flow on Express 
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
 
   try {
-    // 1. Đăng ký tài khoản mới -> twoFactorEnabled=false, cấp luôn access + refresh token
+    // 1. Đăng ký tài khoản mới bằng email thật -> bật 2FA sẵn và gửi OTP xác thực ngay
     const register = await httpRequest(baseUrl, '/auth/register', {
       method: 'POST',
       body: {
@@ -117,19 +117,22 @@ test('full Email OTP 2FA, backup codes, refresh token & disable flow on Express 
       },
     });
     assert.equal(register.status, 201);
-    assert.equal(register.body.data.user.twoFactorEnabled, false);
-    assert.ok(register.body.data.accessToken);
-    assert.ok(register.body.data.refreshToken);
+    assert.equal(register.body.data.requires2FA, true);
+    assert.ok(register.body.data.tempToken);
+    assert.match(register.body.data.devOtp, /^\d{6}$/);
 
-    // 2. Đăng nhập khi chưa bật 2FA -> trả thẳng access + refresh token
-    const loginPlain = await httpRequest(baseUrl, '/auth/login', {
+    // 2. Xác thực OTP sau đăng ký -> nhận access + refresh token
+    const verifiedReg = await httpRequest(baseUrl, '/auth/2fa/verify-login', {
       method: 'POST',
-      body: { email: 'e2e.2fa@gmail.com', password: 'password123' },
+      body: {
+        tempToken: register.body.data.tempToken,
+        otp: register.body.data.devOtp,
+      },
     });
-    assert.equal(loginPlain.status, 200);
-    assert.equal(loginPlain.body.data.requires2FA, undefined);
-    const sessionToken = loginPlain.body.data.accessToken;
-    const refreshTok = loginPlain.body.data.refreshToken;
+    assert.equal(verifiedReg.status, 200);
+    assert.equal(verifiedReg.body.data.user.twoFactorEnabled, true);
+    const sessionToken = verifiedReg.body.data.accessToken;
+    const refreshTok = verifiedReg.body.data.refreshToken;
     assert.ok(sessionToken);
     assert.ok(refreshTok);
 
@@ -145,7 +148,23 @@ test('full Email OTP 2FA, backup codes, refresh token & disable flow on Express 
     assert.ok(refreshed.body.data.accessToken);
     assert.notEqual(refreshed.body.data.refreshToken, refreshTok);
 
-    // 4. Bật 2FA -> trả về 8 backup codes (chỉ 1 lần)
+    // 4. Tắt 2FA rồi bật lại để lấy 8 backup codes (chỉ 1 lần)
+    const reqDisableInit = await httpRequest(baseUrl, '/auth/2fa/disable/request', {
+      method: 'POST',
+      token: refreshed.body.data.accessToken,
+    });
+    assert.equal(reqDisableInit.status, 200);
+    const confirmDisableInit = await httpRequest(baseUrl, '/auth/2fa/disable', {
+      method: 'POST',
+      token: refreshed.body.data.accessToken,
+      body: { password: 'password123', otp: reqDisableInit.body.data.devOtp },
+    });
+    assert.equal(confirmDisableInit.status, 200);
+    assert.equal(confirmDisableInit.body.data.user.twoFactorEnabled, false);
+
+    // Chờ hết cooldown bằng cách reset twoFactorOtpSentAt trên mock user
+    mockDb.users[0].twoFactorOtpSentAt = null;
+
     const reqEnable = await httpRequest(baseUrl, '/auth/2fa/enable/request', {
       method: 'POST',
       token: refreshed.body.data.accessToken,
@@ -219,14 +238,14 @@ test('full Email OTP 2FA, backup codes, refresh token & disable flow on Express 
     assert.equal(disableWithBackup.status, 200);
     assert.equal(disableWithBackup.body.data.user.twoFactorEnabled, false);
 
-    // 10. Đăng nhập sau khi tắt 2FA -> đăng nhập thẳng không cần OTP
+    // 10. Vì e2e.2fa@gmail.com là email thật -> đăng nhập vẫn yêu cầu OTP 2FA
     const loginAfterDisable = await httpRequest(baseUrl, '/auth/login', {
       method: 'POST',
       body: { email: 'e2e.2fa@gmail.com', password: 'password123' },
     });
     assert.equal(loginAfterDisable.status, 200);
-    assert.equal(loginAfterDisable.body.data.requires2FA, undefined);
-    assert.ok(loginAfterDisable.body.data.accessToken);
+    assert.equal(loginAfterDisable.body.data.requires2FA, true);
+    assert.ok(loginAfterDisable.body.data.tempToken);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

@@ -241,10 +241,9 @@ test('googleLogin uses the verified access-token email, not the body email', asy
     assert.equal(error, null);
     assert.equal(res.statusCode, 200);
     assert.equal(createdUser.email, 'verified@gmail.com');
-    assert.equal(res.body.data.requires2FA, undefined);
-    assert.ok(res.body.data.accessToken);
-    assert.equal(res.body.data.token, res.body.data.accessToken);
-    assert.ok(res.body.data.refreshToken);
+    // Email thật (@gmail.com) luôn bắt buộc xác thực OTP
+    assert.equal(res.body.data.requires2FA, true);
+    assert.ok(res.body.data.tempToken);
   } finally {
     global.fetch = originalFetch;
   }
